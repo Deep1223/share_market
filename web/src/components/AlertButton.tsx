@@ -1,4 +1,4 @@
-import React, { useCallback, useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { BellIcon, BellRingIcon, XIcon } from 'lucide-react';
 import { usePreferences } from '../contexts/PreferencesContext';
@@ -44,7 +44,7 @@ export function AlertButton({ market, symbol }: AlertButtonProps) {
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
         aria-label={`Alerts for ${symbol}`}
-        className={`flex h-10 items-center gap-1.5 rounded-lg border bg-surface px-3 text-sm transition-colors duration-150 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent ${
+        className={`flex h-10 items-center gap-1.5 rounded-[6px] border bg-surface px-3 text-sm transition-colors duration-150 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent ${
         mine.length ? 'border-accent/50 text-accent' : 'border-line text-muted hover:text-ink'}`
         }>
         

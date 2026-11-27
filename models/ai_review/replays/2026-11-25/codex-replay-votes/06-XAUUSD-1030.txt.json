@@ -1,0 +1,5 @@
+{
+  "source": "codex",
+  "prompt_sha256": "234963259b173056d1834720942878f75891145a14c46a048eee6e56d76b5ff8",
+  "reply": "{\n  \"symbol\": \"XAUUSD\",\n  \"decision_at\": \"2026-11-25 10:30\",\n  \"decision\": \"WAIT\",\n  \"confidence\": \"low\",\n  \"reasons\": [\n    \"Across 6,711 selected calls, the model was 50.1% right and averaged -3.1 bps after costs.\",\n    \"The 60.4% buy probability and forecast range do not establish an expected gain above the 3.0 bps cost.\",\n    \"Gold fell 2.50% over 24 bars, and the latest 0.03% uptick provides little evidence of a reversal.\"\n  ],\n  \"risks\": [\n    \"Renewed selling could push the next close below entry.\",\n    \"A small bounce could still leave the trade negative after costs.\"\n  ],\n  \"checked\": []\n}"
+}

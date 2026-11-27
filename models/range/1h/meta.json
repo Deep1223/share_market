@@ -1,0 +1,90 @@
+{
+  "version": "range-v2-ny-slots",
+  "interval": "1h",
+  "trained_at": "2026-11-26T18:41:30+00:00",
+  "rows": 93493,
+  "columns": [
+    "ret_1",
+    "ret_3",
+    "ret_6",
+    "ret_12",
+    "rsi_14",
+    "macd_hist",
+    "ema_9_21",
+    "close_ema_21",
+    "vol_ratio",
+    "range",
+    "body",
+    "upper_wick",
+    "lower_wick",
+    "volatility_12",
+    "minute_of_day",
+    "dow",
+    "pair_xauusd",
+    "pair_eurusd",
+    "pair_gbpusd",
+    "london_session",
+    "new_york_session",
+    "session_overlap",
+    "time_sin",
+    "time_cos",
+    "ret_24",
+    "ret_96",
+    "volatility_96",
+    "volatility_ratio",
+    "atr_fraction",
+    "trend_strength",
+    "rng",
+    "absr",
+    "rng_m4",
+    "rng_m24",
+    "rng_m96",
+    "rng_med96",
+    "next_season"
+  ],
+  "band": [
+    0.1,
+    0.9
+  ],
+  "holdout": {
+    "train": {
+      "from": "2020-11-24",
+      "until": "2025-02-14",
+      "rows": 65598
+    },
+    "test": {
+      "from": "2025-02-17",
+      "until": "2026-11-26",
+      "rows": 27610
+    },
+    "big_accuracy": 0.7278160086925027,
+    "big_base_rate": 0.499601593625498,
+    "big_accuracy_top30": 0.8972594470602439,
+    "band_coverage": 0.7928649040202825,
+    "band_target": 0.8,
+    "band_median_bps": 23.59892199878662,
+    "pairs": {
+      "EURUSD": {
+        "range_r2": 0.5692975068841895,
+        "naive_r2": 0.25725283020562173,
+        "big_accuracy": 0.7542299349240781,
+        "band_coverage": 0.7981561822125813,
+        "rows": 9220
+      },
+      "GBPUSD": {
+        "range_r2": 0.5452714244042716,
+        "naive_r2": 0.16435902656346435,
+        "big_accuracy": 0.7740290735517465,
+        "band_coverage": 0.7921458016923411,
+        "rows": 9218
+      },
+      "XAUUSD": {
+        "range_r2": 0.4143192982605646,
+        "naive_r2": 0.3199699076777851,
+        "big_accuracy": 0.6548190143916267,
+        "band_coverage": 0.7882686436982119,
+        "rows": 9172
+      }
+    }
+  }
+}

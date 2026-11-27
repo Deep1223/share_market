@@ -1,0 +1,5 @@
+{
+  "source": "codex",
+  "prompt_sha256": "6a0720e5ea1f2cabc63aa68f8a48245bad90c2d1e805c0f9474ef07b676414c9",
+  "reply": "{\n  \"symbol\": \"XAUUSD\",\n  \"decision_at\": \"2026-11-25 19:30\",\n  \"decision\": \"WAIT\",\n  \"confidence\": \"low\",\n  \"reasons\": [\n    \"Across 6,720 selected calls, direction was right 50.1% of the time and the average return after costs was -3.2 bps.\",\n    \"The 51.8% up forecast and 98 bps expected range leave the expected close-to-close gain unclear against the 3 bps cost.\",\n    \"The last hour fell 1.27% and closed near the session low, with the 24-bar return at -4.37%.\"\n  ],\n  \"risks\": [\n    \"Continued selling could push the exit below entry, and even a gain of less than 3 bps would lose money after costs.\"\n  ],\n  \"checked\": []\n}"
+}

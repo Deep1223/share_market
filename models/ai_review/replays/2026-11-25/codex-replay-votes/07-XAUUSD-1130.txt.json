@@ -1,0 +1,5 @@
+{
+  "source": "codex",
+  "prompt_sha256": "dbbaa6408fc54729719efe7cb9f39abb5e1b55bca4c05beb911a3636a7fce6f7",
+  "reply": "{\n  \"symbol\": \"XAUUSD\",\n  \"decision_at\": \"2026-11-25 11:30\",\n  \"decision\": \"WAIT\",\n  \"confidence\": \"low\",\n  \"reasons\": [\n    \"Across 6,712 selected calls, the model was 50.1% right and averaged \u22123.1 bps after costs.\",\n    \"The 55.9% up forecast and 66 bps projected range do not establish an expected gain above the 3 bps cost.\",\n    \"The latest bar fell 0.73% and closed near its low, with gold below all three EMAs.\"\n  ],\n  \"risks\": [\n    \"Continued selling below 3522.43 would put the long under pressure.\",\n    \"A flat close or a rebound smaller than 3 bps would still lose money after costs.\"\n  ],\n  \"checked\": []\n}"
+}

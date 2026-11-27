@@ -1,17 +1,16 @@
-import React from 'react';
-import { Outlet } from 'react-router-dom';
+import { Link, Outlet } from 'react-router-dom';
+import { useWorkspaceTheme } from '../contexts/ThemeContext';
 import { Sidebar } from './Sidebar';
-
+import { TopBar } from './TopBar';
 export function AppLayout() {
-  return (
-    <div className="flex min-h-full w-full flex-col bg-canvas font-sans text-ink lg:flex-row">
-      <Sidebar />
-      <main className="mx-auto flex w-full min-w-0 max-w-[1280px] flex-1 flex-col px-4 py-6 lg:px-8 lg:py-8">
-        <Outlet />
-        <footer className="mt-10 border-t border-line pt-5 text-[13px] leading-relaxed text-muted">
-          Predictions are probability estimates, not guarantees. Not investment advice. Always use a stop loss.
-        </footer>
+  useWorkspaceTheme();  // the owner's saved theme here; the website and sign-in page stay light
+  return <div className="workspace">
+    <a href="#workspace-content" className="skip-link">Skip to workspace</a>
+    <Sidebar />
+    <div className="workspace-main"><TopBar />
+      <main id="workspace-content" className="workspace-content"><Outlet />
+        <footer className="workspace-footer"><span>&copy; {new Date().getFullYear()} CandleCast &middot; Three pairs. One focused workspace.</span><div className="flex gap-4"><Link to="/help">Help center</Link><Link to="/privacy">Privacy</Link><Link to="/product-notes">Product notes</Link></div><p className="w-full text-xs">Model estimates are not guarantees. Paper trading uses virtual funds. Always check the active trading mode.</p></footer>
       </main>
-    </div>);
-
+    </div>
+  </div>;
 }

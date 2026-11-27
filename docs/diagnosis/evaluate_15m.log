@@ -1,0 +1,31 @@
+15m: serving model lgbm_forex_15m_20261124_211645; params {'objective': 'binary', 'learning_rate': 0.0206, 'num_leaves': 34, 'min_data_in_leaf': 370, 'feature_fraction': 0.8, 'bagging_fraction': 0.8, 'bagging_freq': 1, 'lambda_l2': 5.0, 'verbose': -1}
+audit {'interval': '15m', 'raw_rows': 297256, 'now_utc': '2026-11-24T15:58:47+00:00', 'legacy_rows': 252911, 'legacy_labels_across_gap': 48, 'legacy_labels_from_unfinished_candle': 3, 'flat_next_close_rows': 3077, 'flat_share_pct': 1.049, 'eligible_rows': 252860}
+  15m block  0 2024-07-01..2024-09-30: train 103,522 test 15,755 (6.8s)
+  15m block  1 2024-10-01..2024-12-31: train 119,278 test 15,621 (5.9s)
+  15m block  2 2025-01-01..2025-03-31: train 134,900 test 15,159 (8.1s)
+  15m block  3 2025-04-01..2025-06-30: train 150,067 test 15,595 (6.3s)
+  15m block  4 2025-07-01..2025-09-30: train 165,667 test 15,697 (6.5s)
+  15m block  5 2025-10-01..2025-12-31: train 181,376 test 15,599 (10.0s)
+  15m block  6 2026-01-01..2026-03-31: train 196,977 test 15,170 (18.5s)
+  15m block  7 2026-04-01..2026-06-30: train 212,153 test 15,578 (13.9s)
+  15m block  8 2026-07-01..2026-09-30: train 227,732 test 15,845 (7.7s)
+  15m block  9 2026-10-01..2026-11-24: train 243,577 test  9,331 (14.4s)
+
+== 15m n=149,350 days=752 up=50.323% blocks=10
+  model_raw                      brier 0.24999 logloss 0.69314 ece 0.83 acc 51.093 bal 51.029 precUP 51.183 precDN 50.959 cov 100.0
+  inverted_raw_diagnostic        brier 0.25126 logloss 0.69568 ece 3.02 acc 48.907 bal 48.971 precUP 49.041 precDN 48.817 cov 100.0
+  constant_50                    brier 0.25000 logloss 0.69315 ece 0.32 acc 0.0 bal nan precUP None precDN None cov 0.0
+  pair_base_rate_prior           brier 0.24999 logloss 0.69313 ece 0.07 acc 50.281 bal 49.98 precUP 50.313 precDN 49.385 cov 100.0
+  sign_conditional_rate_prior    brier 0.24992 logloss 0.69299 ece 0.06 acc 50.864 bal 50.865 precUP 51.194 precDN 50.536 cov 99.97
+  momentum_sign_ret1             acc 49.127 bal 49.126 precUP 49.449 precDN 48.802 cov 99.1
+  mean_reversion_sign_ret1       acc 50.873 bal 50.874 precUP 51.198 precDN 50.551 cov 99.1
+  ci95 {'accuracy_minus_50pct': [0.005985, 0.018227], 'brier_gain_vs_base_rate': [-0.000318, 0.000433], 'brier_gain_vs_constant_50': [-0.000247, 0.000477]}
+  calibrated rows n=133595: raw brier 0.24994 cal 0.24998 base 0.24999; ece raw 0.778 cal 0.431; ci [-1.1e-05, 9.9e-05]
+  EURUSD: acc 51.238 brier 0.24992 base 0.25002 ci_acc [0.004401, 0.021783]
+  GBPUSD: acc 50.993 brier 0.24999 base 0.25000 ci_acc [-0.003131, 0.015867]
+  XAUUSD: acc 51.048 brier 0.25007 base 0.24995 ci_acc [0.007569, 0.02658]
+  2024: n 31376 acc 50.959 ci_acc [0.000788, 0.026712] brier_gain_base [-0.001039, 0.000599]
+  2025: n 62050 acc 51.012 ci_acc [0.004031, 0.020785] brier_gain_base [-0.000487, 0.000613]
+  2026: n 55924 acc 51.257 ci_acc [0.000686, 0.021959] brier_gain_base [-0.00031, 0.000822]
+  WAIT: NO EDGE: WAIT on every forecast | test: {'signals': 0, 'coverage_pct': 0.0}
+  raw 0.55 rule on test: {'margin': 0.05, 'signals': 3420, 'coverage_pct': 4.782, 'accuracy_pct': 54.152, 'accuracy_ci95_daily': [0.530147, 0.574925], 'gross_mean_bps': 0.565, 'net_mean_bps': -2.162, 'stress_mean_bps': -4.89, 'net_ci95_daily_bps': [-2.57066, -1.039124]}

@@ -1,7 +1,7 @@
-import React, { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Loader2Icon, XIcon } from 'lucide-react';
 import { useDismiss } from '../hooks/useDismiss';
-import { fetchLesson, type Lesson } from '../utils/teacher';
+import { fetchLesson, type Lesson } from '../utils/lessons';
 import { Markdown } from './Markdown';
 
 /** One learned lesson: the text, its hard Q&A, sources, and the deeper subtopics it opened. */

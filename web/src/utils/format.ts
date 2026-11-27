@@ -1,10 +1,21 @@
-import type { Confidence } from '../types/market';
-
 export function formatPrice(value: number, decimals: number): string {
   return value.toLocaleString('en-IN', {
     minimumFractionDigits: decimals,
     maximumFractionDigits: decimals
   });
+}
+
+/** A pair's price in dollars with the decimals that suit it: gold 2, EURUSD and GBPUSD 5. */
+export function formatMoney(value: number, symbol: string): string {
+  return `$${formatPrice(value, symbol === 'XAUUSD' ? 2 : 5)}`;
+}
+
+/** Rupees with Indian grouping: ₹1,00,000; paise only below ₹1,000. `signed` adds + to a gain. */
+export function formatRupees(value: number, signed = false): string {
+  const sign = value < 0 ? '−' : signed && value > 0 ? '+' : '';
+  const abs = Math.abs(value);
+  const digits = abs >= 1000 ? 0 : 2;
+  return `${sign}₹${abs.toLocaleString('en-IN', { minimumFractionDigits: digits, maximumFractionDigits: digits })}`;
 }
 
 export function formatPct(value: number): string {
@@ -69,14 +80,4 @@ export function formatCountdown(ms: number): string {
   const s = total % 60;
   const pad = (n: number) => String(n).padStart(2, '0');
   return h ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
-}
-
-const confidenceLabels: Record<Confidence, string> = {
-  High: 'Strong signal',
-  Medium: 'Moderate signal',
-  Low: 'Weak signal'
-};
-
-export function confidenceLabel(c: Confidence): string {
-  return confidenceLabels[c];
 }

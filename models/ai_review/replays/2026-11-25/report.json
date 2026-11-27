@@ -1,0 +1,48 @@
+{
+  "summary": {
+    "day": "2026-11-25",
+    "interval": "1h",
+    "capital_inr": 1000.0,
+    "model_id": "f5bf595101a9d4c8ba532ec1",
+    "decisions": 57,
+    "hours": 19,
+    "first_decision": "2026-11-25 05:30",
+    "last_decision": "2026-11-25 23:30",
+    "model": {
+      "trades": 19,
+      "right": 7,
+      "end_inr": 951.89,
+      "pnl_inr": -48.11
+    },
+    "ai": {
+      "reviewed": 19,
+      "take": 0,
+      "right": 0,
+      "end_inr": 1000.0,
+      "pnl_inr": 0.0,
+      "reviewer": {
+        "reviewer": "Claude Opus 5.5, one fresh session, one prompt per turn in time order (read only that prompt file, wrote only its reply; no web, no other files)",
+        "reviewed_at": "2026-11-27 02:53-03:06 IST",
+        "knowledge": "model knowledge ends before November 2026"
+      }
+    },
+    "recorded_at_the_time": {
+      "ai_reviews": 0,
+      "ai_analyst_answers": 0
+    },
+    "hindsight_best_inr": 1093.27,
+    "hindsight_best_after_costs_inr": 1087.3,
+    "target_inr": 1100.0,
+    "leverage_for_target_with_hindsight": 1.1,
+    "costs_bps": {
+      "XAUUSD": 3.0,
+      "EURUSD": 2.0,
+      "GBPUSD": 2.5
+    },
+    "notes": [
+      "Model: the frozen 1h trade filter, fitted on data before 2024 with its threshold set on 2024. Outcomes: close to close of the next hourly bar, minus the assumed round-trip cost.",
+      "The money is shared equally by the trades of the same hour, so it is never more than the capital (no leverage).",
+      "Replay prompts carry no news or calendar check (web off), so the replayed review tests the chart part of the method only. Live reviews can also check the news before the decision."
+    ]
+  }
+}

@@ -1,4 +1,3 @@
-import React from 'react';
 import { ArrowDownRightIcon, ArrowRightIcon, ArrowUpRightIcon, CheckIcon, MinusIcon, XIcon } from 'lucide-react';
 import { formatCandleTime, formatPct, timeframeLabel } from '../utils/format';
 import type { Direction, HistoryEntry } from '../types/market';
@@ -9,7 +8,7 @@ export function HistoryPanel({ history, minutes, decimals }: {history: HistoryEn
   const scored = history.filter((h) => h.hit !== null);
   const hits = scored.filter((h) => h.hit).length;
   const rate = scored.length ? Math.round(hits / scored.length * 100) : 0;
-  const price = (v: number) => `₹${v.toLocaleString('en-IN', { minimumFractionDigits: decimals, maximumFractionDigits: decimals })}`;
+  const price = (v: number) => `$${v.toLocaleString('en-IN', { minimumFractionDigits: decimals, maximumFractionDigits: decimals })}`;
 
   return (
     <section aria-labelledby="history-title">

@@ -1,18 +1,29 @@
-import React, { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { PickerHero } from '../components/PickerHero';
 import { PredictionView } from '../components/PredictionView';
-import { SanjayCalls } from '../components/SanjayCalls';
+import { ChartModelCalls } from '../components/ChartModelCalls';
 import { useMarket } from '../contexts/MarketContext';
-import { instrumentsByMarket } from '../data/instruments';
+import { INSTRUMENTS } from '../data/instruments';
 import { modelInfo } from '../data/models';
 import { useLocalModelInfo } from '../hooks/useLocalModelInfo';
 import { useLocalQuotes } from '../hooks/useLocalQuotes';
 
 export function Predict() {
-  const { market, setMarket, selected, select, clear, minutes, setMinutes } = useMarket();
+  const { market, selected, select, clear, minutes, setMinutes } = useMarket();
+  const [params, setParams] = useSearchParams();
+  const requested = params.get('symbol');
+  useEffect(() => {
+    if (requested && INSTRUMENTS.some(item => item.symbol === requested)) select(requested);
+  }, [requested, select]);
+  const choose = (symbol: string) => {
+    if (!INSTRUMENTS.some(item => item.symbol === symbol)) return;
+    select(symbol); setParams({ symbol }, { replace: true });
+  };
+  const clearSelection = () => { clear(); setParams({}, { replace: true }); };
   const localModel = useLocalModelInfo(minutes, market);
-  const instruments = instrumentsByMarket[market];
-  const instrument = instruments.find((i) => i.symbol === selected[market]);
+  const instruments = INSTRUMENTS;
+  const instrument = instruments.find((i) => i.symbol === selected);
   const quotes = useLocalQuotes(!instrument);
 
   // Picker only: live prices from the DB. The prediction view keeps stable instrument
@@ -28,28 +39,25 @@ export function Predict() {
     return (
       <>
         <PickerHero
-          market={market}
-          onMarketChange={setMarket}
           instruments={pickerInstruments}
           quotes={quotes.data}
           quotesError={quotes.error}
-          onSelect={select} />
+          onSelect={choose} />
 
-        <SanjayCalls market={market} onSelect={select} />
+        <ChartModelCalls market={market} onSelect={choose} />
       </>);
 
   }
 
   return (
     <PredictionView
-      key={market}
       market={market}
       instrument={instrument}
       instruments={instruments}
       minutes={minutes}
       model={localModel ?? modelInfo}
       onMinutesChange={setMinutes}
-      onSelect={select}
-      onClear={clear} />);
+      onSelect={choose}
+      onClear={clearSelection} />);
 
 }

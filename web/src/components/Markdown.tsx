@@ -1,8 +1,7 @@
-import React from 'react';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
-// Tailwind has no prose styles here, so every element the teacher writes gets its own classes.
+// Tailwind has no prose styles here, so every element a lesson has gets its own classes.
 const components: Components = {
   h1: ({ children }) => <h3 className="mb-2 mt-5 text-lg font-semibold text-ink first:mt-0">{children}</h3>,
   h2: ({ children }) => <h4 className="mb-2 mt-5 text-base font-semibold text-ink first:mt-0">{children}</h4>,

@@ -1,0 +1,11 @@
+.git
+.venv
+web/node_modules
+web/dist
+**/__pycache__
+**/*.pyc
+deploy/.env
+deploy/state
+backups
+*.log
+*.tmp

@@ -21,33 +21,52 @@ export function usePrediction({ instrument, market, minutes, status }: UsePredic
   // Indicator readings for the "what the indicators say" panel and trade levels
   const indicators = useMemo(() => predictNext(instrument, barMinutes, candles), [instrument, barMinutes, candles]);
 
-  const [remote, setRemote] = useState<(RemotePrediction & {key: number;}) | null>(null);
+  // The model's answer is kept with the pair and bar size it was asked for: every pair shares candle times, so a
+  // key of the candle time alone once showed the previous pair's call on the next one until the new answer came.
+  const [remote, setRemote] = useState<(RemotePrediction & {symbol: string; minutes: number;}) | null>(null);
   const [modelError, setModelError] = useState<string | null>(null);
   const candlesRef = useRef(candles);
   candlesRef.current = candles;
+  const [clock, setClock] = useState(() => Date.now());
+
+  useEffect(() => {
+    setRemote(null);  // a different pair or bar size: never show the previous one's call meanwhile
+  }, [instrument.symbol, barMinutes]);
 
   useEffect(() => {
     if (!ready) return;
     const ctrl = new AbortController();
-    fetchRemotePrediction(`${LOCAL_API}/predict`, { symbol: instrument.symbol, market, minutes: barMinutes, candles: candlesRef.current }, ctrl.signal).
-    then((r) => {
-      setRemote({ ...r, key: lastTime });
-      setModelError(null);
-    }).
-    catch((err: unknown) => {
-      if (ctrl.signal.aborted) return;
-      setRemote(null);
-      setModelError(err instanceof Error ? err.message : 'Model request failed');
-    });
-    return () => ctrl.abort();
+    let pending = false;
+    const symbol = instrument.symbol;
+    const refresh = () => {
+      if (pending || ctrl.signal.aborted) return;
+      pending = true;
+      fetchRemotePrediction(`${LOCAL_API}/predict`, { symbol, market, minutes: barMinutes, candles: candlesRef.current }, ctrl.signal).
+      then((r) => {
+        setRemote({ ...r, symbol, minutes: barMinutes });
+        setModelError(null);
+        setClock(Date.now());
+      }).
+      catch((err: unknown) => {
+        if (ctrl.signal.aborted) return;
+        setRemote(null);
+        setModelError(err instanceof Error ? err.message : 'Model request failed');
+      }).finally(() => { pending = false; });
+    };
+    refresh();
+    // The server makes the call once the closed candle is stored; ask again every 15 seconds until then.
+    const timer = setInterval(() => { setClock(Date.now()); refresh(); }, 15_000);
+    return () => { clearInterval(timer); ctrl.abort(); };
   }, [ready, instrument.symbol, market, barMinutes, lastTime]);
 
-  const useRemote = remote !== null && remote.key === lastTime;
+  // A call is shown only for the pair and bar size it was made for, and only until its target candle is final.
+  const useRemote = remote !== null && remote.symbol === instrument.symbol && remote.minutes === barMinutes &&
+  (remote.targetEnd === undefined || clock < remote.targetEnd);
   const prediction = useMemo<Prediction>(
     () => useRemote && remote ? withRemote(indicators, remote) : indicators,
     [useRemote, remote, indicators]
   );
-  const modelSource: ModelSource = useRemote ? 'remote' : 'local';
+  const modelSource: ModelSource = useRemote && prediction.state !== 'none' ? 'remote' : 'local';
 
   // Past calls are your model's saved predictions, scored by the DB — refetch whenever a new one lands
   const [history, setHistory] = useState<HistoryEntry[]>([]);
@@ -56,7 +75,7 @@ export function usePrediction({ instrument, market, minutes, status }: UsePredic
     const ctrl = new AbortController();
     fetchLocalHistory(instrument.symbol, barMinutes, ctrl.signal).then(setHistory).catch(() => undefined);
     return () => ctrl.abort();
-  }, [ready, instrument.symbol, barMinutes, lastTime, remote?.key]);
+  }, [ready, instrument.symbol, barMinutes, lastTime, remote?.targetTs]);
 
   const [flash, setFlash] = useState(true);
   useEffect(() => {
@@ -66,10 +85,9 @@ export function usePrediction({ instrument, market, minutes, status }: UsePredic
   }, [instrument.symbol, minutes]);
 
   return {
-    candles,
+    candles: feed.chartCandles, // the chart's: the stored candles with the live price laid over; the models use the stored ones
     forming: feed.forming,
     price: feed.price,
-    change: { pct: (feed.price - candles[0].open) / candles[0].open * 100, label: `${candles.length} bars` },
     closesAt: feed.closesAt,
     barMinutes,
     ready,

@@ -1,0 +1,5 @@
+{
+  "source": "codex",
+  "prompt_sha256": "ce2b9cbd6c8cd47164720459296eac26974b04ff041a635dfd5d9cab540f46f2",
+  "reply": "{\n  \"symbol\": \"XAUUSD\",\n  \"decision_at\": \"2026-11-25 08:30\",\n  \"decision\": \"WAIT\",\n  \"confidence\": \"low\",\n  \"reasons\": [\n    \"Across 6,709 selected calls, the model was 50.1% right and averaged -3.1 bps after costs.\",\n    \"The 54% up forecast gives the odds of a gain, and the 63 bps range measures intrahour volatility. Neither establishes an expected gain above 3 bps.\",\n    \"Price remains below all three EMAs, and the latest bar gave back most of its rally.\"\n  ],\n  \"risks\": [\n    \"Renewed selling could send gold back toward 3533.69, and a rise of less than 3 bps would still lose after costs.\"\n  ],\n  \"checked\": []\n}"
+}

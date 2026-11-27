@@ -1,0 +1,5 @@
+{
+  "source": "codex",
+  "prompt_sha256": "dbf9c021363d141bc6d450f776529f84c113f837720c9b036530caeb937db204",
+  "reply": "{\n  \"symbol\": \"XAUUSD\",\n  \"decision_at\": \"2026-11-25 13:30\",\n  \"decision\": \"WAIT\",\n  \"confidence\": \"low\",\n  \"reasons\": [\n    \"Across 6,714 selected calls, the model got direction right 50.1% of the time and averaged \u22123.1 bps after costs.\",\n    \"The 52.5% up probability and 52 bps projected range provide insufficient evidence of a closing gain that clears the 3 bps cost.\",\n    \"The last hour bounced 0.22% after a 3.02% decline over 24 bars, and gold remains below all three hourly EMAs.\"\n  ],\n  \"risks\": [\n    \"The bounce could fade and selling could resume toward 3512.57.\",\n    \"A flat close or a gain smaller than about $1.06 per ounce would leave the buy underwater after costs.\"\n  ],\n  \"checked\": []\n}"
+}

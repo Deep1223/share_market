@@ -4,3 +4,21 @@
 node_modules/
 __pycache__/
 *.pyc
+
+# Production configuration/state: the example is committed; live values and exports are not.
+deploy/.env
+deploy/state/
+deploy/export/
+backups/candlecast-*.zip
+backups/backup-status.json
+backups/backup.lock
+backups/.candlecast-*.tmp
+models/research/
+models/trade_filter/
+models/profit_filter/
+models/autopilot/
+models/prediction_archive/
+tools/mt5/*.ex5
+tools/mt5/*.log
+backups/backup-*/
+*.db-journal

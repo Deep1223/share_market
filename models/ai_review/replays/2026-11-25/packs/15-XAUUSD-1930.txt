@@ -1,0 +1,60 @@
+You are a careful intraday trader. A model has proposed ONE 1-hour trade. Review it before it is placed and answer TAKE or WAIT.
+
+Rules:
+- Use only the data in this message. Do not browse the web or use prices or news you remember.
+- Costs: a round trip costs about 3.0 bps (0.03%) of the price. Say TAKE only when the move you expect in the trade's direction over the hour clearly beats that; otherwise WAIT.
+- Be calibrated: most hours are close to a coin toss. The model's record below says how far to trust it; a record near 50% right has no edge on its own.
+
+Proposed trade: BUY XAUUSD (spot gold in US dollars per troy ounce, a 24-hour over-the-counter market) at 3476.55, the close of the 18:30-19:30 IST hourly bar. Decision at 2026-11-25 19:30 IST (London and New York together session); exit at the next bar's close, 2026-11-25 20:30 IST.
+The model (frozen 1h trade filter: LightGBM on this pair's candles and indicators, fitted on data before 2024):
+- chance the next hourly close is higher: 51.8%, so it says BUY
+- trade-selection score 0.423 against its threshold 0.388: selected
+- expected high-low range of the next hour: 98 bps; chance that range is bigger than the median of the last 96 hours: 93%
+- 80% band of the next hour's close: 147 bps wide
+- its record: 6,720 selected calls since 2025-01-02 whose result was known before this decision; direction right 50.1%, average -3.2 bps per call after costs
+
+Last 24 hourly bars (times in IST, bar open; bid prices):
+2026-11-24 17:30: open 3635.53, high 3646.68, low 3621.96, close 3642.15 (+0.18%)
+2026-11-24 18:30: open 3642.15, high 3642.31, low 3614.76, close 3615.00 (-0.75%)
+2026-11-24 19:30: open 3614.94, high 3632.11, low 3613.47, close 3622.23 (+0.20%)
+2026-11-24 20:30: open 3622.04, high 3623.21, low 3566.94, close 3568.95 (-1.47%)
+2026-11-24 21:30: open 3568.95, high 3575.23, low 3558.85, close 3564.80 (-0.12%)
+2026-11-24 22:30: open 3564.87, high 3573.85, low 3561.08, close 3566.91 (+0.06%)
+2026-11-24 23:30: open 3566.92, high 3568.84, low 3552.81, close 3554.93 (-0.34%)
+2026-11-25 00:30: open 3555.05, high 3564.14, low 3553.97, close 3556.26 (+0.04%)
+2026-11-25 01:30: open 3556.22, high 3557.91, low 3546.68, close 3552.91 (-0.09%)
+2026-11-25 04:30: open 3553.49, high 3568.78, low 3541.33, close 3551.12 (-0.05%)
+2026-11-25 05:30: open 3551.14, high 3558.35, low 3539.73, close 3548.61 (-0.07%)
+2026-11-25 06:30: open 3548.66, high 3555.21, low 3533.69, close 3546.35 (-0.06%)
+2026-11-25 07:30: open 3546.31, high 3575.29, low 3544.64, close 3550.69 (+0.12%)
+2026-11-25 08:30: open 3550.70, high 3560.99, low 3546.74, close 3548.23 (-0.07%)
+2026-11-25 09:30: open 3548.15, high 3557.46, low 3543.00, close 3549.32 (+0.03%)
+2026-11-25 10:30: open 3549.31, high 3550.50, low 3522.43, close 3523.24 (-0.73%)
+2026-11-25 11:30: open 3523.24, high 3530.23, low 3512.57, close 3515.94 (-0.21%)
+2026-11-25 12:30: open 3515.94, high 3532.08, low 3514.04, close 3523.53 (+0.22%)
+2026-11-25 13:30: open 3523.59, high 3540.29, low 3516.15, close 3534.03 (+0.30%)
+2026-11-25 14:30: open 3533.95, high 3537.16, low 3523.56, close 3530.14 (-0.11%)
+2026-11-25 15:30: open 3530.11, high 3537.66, low 3527.62, close 3532.12 (+0.06%)
+2026-11-25 16:30: open 3532.07, high 3532.44, low 3485.04, close 3490.64 (-1.17%)
+2026-11-25 17:30: open 3490.69, high 3530.36, low 3489.34, close 3521.43 (+0.88%)
+2026-11-25 18:30: open 3521.48, high 3523.35, low 3467.43, close 3476.55 (-1.27%)
+Indicators at the last close (hourly):
+RSI(14) 29.9
+close vs EMA 20: -1.76%, vs EMA 50: -2.79%, vs EMA 200: -6.39%
+ATR(14): 73 bps
+change over the last 24 bars: -4.37%, over the last 120 bars: -8.23%
+this day so far (since 2026-11-25 09:30 IST): high 3557.46, low 3467.43; the close is 10% of the way from the low to the high
+Last 10 days (each 09:30 to 09:30 IST):
+2026-11-11: close 3982.87 (-1.55%)
+2026-11-12: close 3920.55 (-1.56%)
+2026-11-13: close 3874.20 (-1.18%)
+2026-11-16: close 3870.87 (-0.09%)
+2026-11-17: close 3788.33 (-2.13%)
+2026-11-18: close 3720.54 (-1.79%)
+2026-11-19: close 3550.20 (-4.58%)
+2026-11-20: close 3608.71 (+1.65%)
+2026-11-23: close 3633.12 (+0.68%)
+2026-11-24: close 3548.23 (-2.34%)
+
+Reply with this JSON only, nothing before or after it:
+{"symbol": "XAUUSD", "decision_at": "2026-11-25 19:30", "decision": "WAIT", "confidence": "low", "reasons": ["2 to 4 short reasons, strongest first"], "risks": ["what would make this trade lose"], "checked": ["news or calendar items you checked, with their times; [] if none"]}

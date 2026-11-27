@@ -1,15 +1,8 @@
 import type { Candle, Direction, HistoryEntry, Market } from '../types/market';
+import { assertFocusSymbol, isFocusSymbol } from '../data/instruments';
 
 /** Bar sizes the local models were trained on (15m, 1h, 1 day). */
 export const BAR_SIZES = [15, 60, 1440];
-
-const IST_OFFSET = 330 * 60_000;
-
-/** 15:30 IST on the trading day that contains `ms`: no candle stays open past the session close. */
-export function sessionClose(ms: number): number {
-  const day = Math.floor((ms + IST_OFFSET) / 86_400_000) * 86_400_000;
-  return day + 15.5 * 3_600_000 - IST_OFFSET;
-}
 
 /** Base path of the candlecast Python backend (app/server.py); same origin as the UI. */
 export const LOCAL_API = '/api';
@@ -20,6 +13,7 @@ export function barSize(minutes: number): number {
 }
 
 export async function fetchLocalCandles(symbol: string, minutes: number, signal: AbortSignal): Promise<Candle[]> {
+  assertFocusSymbol(symbol);
   const params = new URLSearchParams({ symbol, minutes: String(minutes) });
   const res = await fetch(`${LOCAL_API}/candles?${params.toString()}`, { signal }).catch(() => {
     throw new Error('backend not reachable — is start.bat running?');
@@ -29,8 +23,34 @@ export async function fetchLocalCandles(symbol: string, minutes: number, signal:
   return json as Candle[];
 }
 
+/** MetaTrader 5's price this second and newest bars (app/live.py); live false when off. */
+export interface LiveQuote {
+  live: boolean;
+  reason?: string | null;
+  price?: number;
+  time?: number;
+  bars?: Candle[];
+}
+
+export async function fetchLive(symbol: string, minutes: number, signal: AbortSignal): Promise<LiveQuote> {
+  assertFocusSymbol(symbol);
+  const params = new URLSearchParams({ symbol, minutes: String(minutes) });
+  const res = await fetch(`${LOCAL_API}/live?${params.toString()}`, { signal });
+  if (!res.ok) return { live: false, reason: `backend returned ${res.status}` };
+  return await res.json() as LiveQuote;
+}
+
+export type LivePrices = Record<string, { live: boolean; price: number | null; time: number | null }>;
+
+export async function fetchLivePrices(signal: AbortSignal): Promise<LivePrices> {
+  const res = await fetch(`${LOCAL_API}/live/prices`, { signal });
+  if (!res.ok) throw new Error(`backend returned ${res.status}`);
+  return await res.json() as LivePrices;
+}
+
 /** Your model's saved calls for this symbol, scored against what happened. Newest first. */
 export async function fetchLocalHistory(symbol: string, minutes: number, signal: AbortSignal): Promise<HistoryEntry[]> {
+  assertFocusSymbol(symbol);
   const params = new URLSearchParams({ symbol, minutes: String(minutes) });
   const res = await fetch(`${LOCAL_API}/history?${params.toString()}`, { signal });
   if (!res.ok) throw new Error(`backend returned ${res.status}`);
@@ -49,20 +69,40 @@ export async function fetchLocalQuotes(signal: AbortSignal): Promise<Record<stri
     throw new Error('backend not reachable — is start.bat running?');
   });
   if (!res.ok) throw new Error(`backend returned ${res.status}`);
-  return res.json();
+  const json = await res.json() as Record<string, Quote>;
+  return Object.fromEntries(Object.entries(json).filter(([symbol]) => isFocusSymbol(symbol)));
 }
 
 export interface RemotePrediction {
-  direction: Direction;
-  probability: number;
+  /** call | wait: the model answered. stale | waiting: no call (data behind, or the candle not final yet). */
+  state: 'call' | 'wait' | 'stale' | 'waiting';
+  reason?: string;
+  direction?: Direction;
+  /** % for `direction`. */
+  probability?: number;
+  /** 0–1, calibrated when `calibrated`. */
+  probUp?: number;
+  calibrated?: boolean;
+  timing?: 'prospective' | 'late';
+  /** The exact candle the call is about and when it is final (epoch ms). */
+  targetTs?: number;
+  targetEnd?: number;
+  source?: 'autopilot';
+  candidateId?: string;
 }
 
-/** POSTs { symbol, market, minutes, candles } and expects { direction: 'up' | 'down', probability: 0–100 }. */
+const num = (v: unknown) => typeof v === 'number' && Number.isFinite(v) ? v : undefined;
+
+/** POSTs { symbol, market, minutes, candles }; the server calls on the newest final candle it has stored. */
 export async function fetchRemotePrediction(
 endpoint: string,
 payload: {symbol: string;market: Market;minutes: number;candles: Candle[];},
 signal: AbortSignal)
 : Promise<RemotePrediction> {
+  assertFocusSymbol(payload.symbol);
+  if (payload.market !== 'forex') throw new Error('Only the forex market is enabled');
+  if (endpoint !== `${LOCAL_API}/predict`) throw new Error('External prediction endpoints are blocked');
+  if (!BAR_SIZES.includes(payload.minutes)) throw new Error(`Supported bar sizes: ${BAR_SIZES.join(', ')}`);
   const res = await fetch(endpoint, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -70,9 +110,21 @@ signal: AbortSignal)
     signal
   });
   if (!res.ok) throw new Error(`Model returned ${res.status}`);
-  const json: {direction?: unknown;probability?: unknown;} = await res.json();
-  if (json.direction !== 'up' && json.direction !== 'down' || typeof json.probability !== 'number') {
-    throw new Error('Model response must be { direction, probability }');
+  const json: Record<string, unknown> = await res.json();
+  const state = json.state;
+  if (state !== 'call' && state !== 'wait' && state !== 'stale' && state !== 'waiting') {
+    throw new Error('Model response has no call state');
   }
-  return { direction: json.direction, probability: json.probability };
+  const direction = json.direction === 'up' || json.direction === 'down' ? json.direction : undefined;
+  if (state === 'call' && (direction === undefined || num(json.probability) === undefined)) {
+    throw new Error('Model call must carry { direction, probability }');
+  }
+  return {
+    state, direction, reason: typeof json.reason === 'string' ? json.reason : undefined,
+    probability: num(json.probability), probUp: num(json.prob_up), calibrated: json.calibrated === true,
+    timing: json.timing === 'prospective' || json.timing === 'late' ? json.timing : undefined,
+    targetTs: num(json.target_ts), targetEnd: num(json.target_end),
+    source: json.source === 'autopilot' ? 'autopilot' : undefined,
+    candidateId: typeof json.candidate_id === 'string' ? json.candidate_id : undefined
+  };
 }

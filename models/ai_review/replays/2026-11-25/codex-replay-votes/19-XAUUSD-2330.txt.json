@@ -1,0 +1,5 @@
+{
+  "source": "codex",
+  "prompt_sha256": "e9cecf078bc0dbaeeff7700ad7f7dbb4aae90876db6ab15aa1c76a27d8289992",
+  "reply": "{\n  \"symbol\": \"XAUUSD\",\n  \"decision_at\": \"2026-11-25 23:30\",\n  \"decision\": \"WAIT\",\n  \"confidence\": \"high\",\n  \"reasons\": [\n    \"The model gives a 50.0% chance of a higher close, with no evidence that expected upside clears the 3.0 bps cost.\",\n    \"Across 6,724 selected calls, the model was right 50.0% of the time and averaged -3.2 bps after costs.\",\n    \"The 84 bps forecast range measures volatility and provides no directional edge.\"\n  ],\n  \"risks\": [\n    \"The two-hour rebound could reverse within the broader downtrend.\",\n    \"A gain smaller than about $1.05 per ounce would leave the buy at a net loss.\"\n  ],\n  \"checked\": []\n}"
+}

@@ -1,5 +1,6 @@
 import React from 'react';
 import { HistoryIcon, StarIcon } from 'lucide-react';
+import { useMarket } from '../contexts/MarketContext';
 import { usePreferences } from '../contexts/PreferencesContext';
 import { formatPct } from '../utils/format';
 import type { Instrument } from '../types/market';
@@ -13,7 +14,7 @@ interface SavedSymbolsProps {
 
 export function SavedSymbols({ instruments, showChange, onSelect }: SavedSymbolsProps) {
   const { watchlist, recent } = usePreferences();
-  const market = 'stocks';
+  const { market } = useMarket();
   const lookup = (symbols: string[]) =>
   symbols.map((s) => instruments.find((i) => i.symbol === s)).filter((i): i is Instrument => Boolean(i));
   const watched = lookup(watchlist[market]);

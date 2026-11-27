@@ -1,0 +1,5 @@
+{
+  "source": "codex",
+  "prompt_sha256": "dcdecb4747e79c0f6a45974fded8e05fe719e647327778c8d33dbe99936ab116",
+  "reply": "{\n  \"symbol\": \"XAUUSD\",\n  \"decision_at\": \"2026-11-25 15:30\",\n  \"decision\": \"WAIT\",\n  \"confidence\": \"low\",\n  \"reasons\": [\n    \"Across 6,716 selected calls, direction was right 50.1% and returns averaged -3.1 bps after costs.\",\n    \"The 54.8% up probability and 45 bps expected range do not establish an expected gain above the 3.0 bps trading cost.\",\n    \"The two-hour rebound stalled in the latest bar, with price still below all three hourly EMAs.\"\n  ],\n  \"risks\": [\n    \"Renewed selling could push the next close below entry.\",\n    \"A rise of less than 3.0 bps would still lose money after costs.\"\n  ],\n  \"checked\": []\n}"
+}

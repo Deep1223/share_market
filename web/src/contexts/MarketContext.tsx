@@ -1,13 +1,12 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { maxMinutesByMarket } from '../data/instruments';
+import { isFocusSymbol } from '../data/instruments';
 import { marketStatus } from '../utils/marketHours';
 import type { Market, MarketStatus } from '../types/market';
 
 interface MarketState {
   market: Market;
-  setMarket: (market: Market) => void;
-  /** Only ONE symbol per market — the model runs for this share alone. null = nothing chosen yet. */
-  selected: Record<Market, string | null>;
+  /** Only ONE pair at a time — the model runs for this pair alone. null = nothing chosen yet. */
+  selected: string | null;
   select: (symbol: string) => void;
   clear: () => void;
   minutes: number;
@@ -16,38 +15,34 @@ interface MarketState {
 }
 
 const MarketContext = createContext<MarketState | null>(null);
+const MARKET: Market = 'forex';
 
 export function MarketProvider({ children }: {children: React.ReactNode;}) {
-  const [market, setMarketState] = useState<Market>('stocks');
-  const [selected, setSelected] = useState<Record<Market, string | null>>({ stocks: null, forex: null });
+  const [selected, setSelected] = useState<string | null>(null);
   const [minutes, setMinutes] = useState(15);
-  const [status, setStatus] = useState<MarketStatus>(() => marketStatus('stocks'));
+  const [status, setStatus] = useState<MarketStatus>(() => marketStatus());
 
   useEffect(() => {
     const update = () =>
     setStatus((prev) => {
-      const next = marketStatus(market);
+      const next = marketStatus();
       // keep identity stable while open so the live feed doesn't reset every tick
       return prev.open === next.open && prev.label === next.label && (next.open || prev.lastActive === next.lastActive) ?
       prev :
       next;
     });
-    setStatus(marketStatus(market));
     const id = setInterval(update, 30_000);
     return () => clearInterval(id);
-  }, [market]);
-
-  const setMarket = useCallback((next: Market) => {
-    setMarketState(next);
-    setMinutes((m) => Math.min(m, maxMinutesByMarket[next]));
   }, []);
 
-  const select = useCallback((symbol: string) => setSelected((prev) => ({ ...prev, [market]: symbol })), [market]);
-  const clear = useCallback(() => setSelected((prev) => ({ ...prev, [market]: null })), [market]);
+  const select = useCallback((symbol: string) => {
+    if (isFocusSymbol(symbol)) setSelected(symbol);
+  }, []);
+  const clear = useCallback(() => setSelected(null), []);
 
   const value = useMemo(
-    () => ({ market, setMarket, selected, select, clear, minutes, setMinutes, status }),
-    [market, setMarket, selected, select, clear, minutes, status]
+    () => ({ market: MARKET, selected, select, clear, minutes, setMinutes, status }),
+    [selected, select, clear, minutes, status]
   );
 
   return <MarketContext.Provider value={value}>{children}</MarketContext.Provider>;

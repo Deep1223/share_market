@@ -11,50 +11,204 @@ from datetime import datetime, timedelta, timezone
 
 import lightgbm as lgb
 import pandas as pd
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import HTMLResponse
+from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import (autolearn, backtest, chanakya, chitragupta, datastore, drona_call, keeper, knowledge, krishna, narad,
-               overview, teacher, trikal)
-from .claude_cli import ClaudeError
-from .config import MARKETS, ROOT, TICKERS
-from .db import connect
+from . import (ai_analyst, ai_auto, ai_review, auth, autopilot, broker, chart_model, cloud, final_prediction, lessons_db, live,
+               monitor, overview, pair_model, paper, prediction_archive, research, scorekeeper)
+from . import prediction_integrity as integrity
+from .config import MARKETS, PREVIEW, ROOT, TICKERS
+from .db import connect, set_meta
 from .features import FEATURES, build
 from .fetch import refresh
+from .memory_db import connect as connect_memory
 from .system import keep_awake
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    if PREVIEW:
+        # Preview: the website only, no background work (no downloads, training, calls or uploads). For a
+        # look at the UI against a scratch data folder (CANDLECAST_MARKET_DIR).
+        yield
+        return
     keep_awake()  # Windows doesn't fall asleep while the server runs (the screen may still turn off)
-    autolearn.start()  # keeps retraining the models in a background thread
-    chitragupta.start()  # scores the models' calls against the market every hour
-    chanakya.start()  # each weekday morning, the overnight world's call on every tracked symbol
-    trikal.start()  # the main prediction from all of them, refreshed with news until the open
-    drona_call.start()  # each weekday morning, Drona's own call on every symbol, made with what it has learned
-    if os.environ.get("CANDLECAST_LEARN", "1") != "0":
-        knowledge.start()  # the teacher answers help requests and researches the market (CANDLECAST_LEARN=0 stops it)
-    if os.environ.get("CANDLECAST_NARAD", "1") != "0":
-        narad.start()  # Narad keeps collecting and reading market news (set CANDLECAST_NARAD=0 to stop)
-    keeper.start()  # downloads the market's history (1m, 15m, 1h, daily) into market.db every weekday evening
-    backtest.start_auto()  # while Auto run is on, starts each next backtest by itself, a step after the last cutoff
-    krishna.start()  # watches all of them every 10 minutes, fixes what is safe to fix, reviews them daily
-    yield
+    chart_model.start()  # keeps retraining the chart models; each weekday morning, its call on every pair
+    scorekeeper.start()  # scores the models' calls against the market every hour
+    pair_model.start()  # each weekday morning, the call on every pair from the three pairs' daily moves
+    final_prediction.start()  # the call to trade, from all of them (the AI Analyst's pasted answers first)
+    ai_review.start()  # dispatch and settle dual-provider paper reviews
+    ai_auto.start()  # each weekday morning, the AI Analyst's answers from Gemini and Claude Sonnet through agy
+    paper.start()  # Paper Trading: stops, limits and auto mode every 5 minutes
+    cloud.start()  # every hour, copies what changed to Cloudflare R2 (only once "upload" is on in cloud.json)
+    monitor.start()  # watches all of them every 10 minutes and restarts a stopped one
+    live.start()  # live prices from the MetaTrader 5 terminal on this PC, when it is running and logged in
+    autopilot.start()  # durable research + prospective scoring; the standalone login worker may own the lease
+    prediction_archive.start()  # local copy of saved forecasts and experiment results; never sends orders
+    try:
+        yield
+    finally:
+        prediction_archive._stop.set()
+        autopilot.stop()
 
 
 app = FastAPI(title="candlecast", lifespan=lifespan)
+from .operations_api import router as operations_router
+app.include_router(operations_router)
+from .prediction_archive_api import router as prediction_archive_router
+app.include_router(prediction_archive_router)
+PRODUCTION = os.environ.get("CANDLECAST_PRODUCTION") == "1"
+allowed_hosts = [host.strip() for host in os.environ.get("CANDLECAST_ALLOWED_HOSTS", "").split(",") if host.strip()]
+if allowed_hosts:
+    app.add_middleware(TrustedHostMiddleware,
+                       allowed_hosts=list(dict.fromkeys([*allowed_hosts, "localhost", "127.0.0.1", "app"])))
+
+
+@app.middleware("http")
+async def require_sign_in(request: Request, call_next):
+    """Every API path but signing in itself needs a live session (app/auth.py). The UI's files load without one and
+    show the sign-in page."""
+    path = request.url.path
+    if path.startswith("/api/") and path not in auth.OPEN and not auth.allowed(request):
+        return JSONResponse({"detail": "Sign in first"}, status_code=401)
+    return await call_next(request)
+
+
+def _client(request: Request) -> str:
+    return request.client.host if request.client else ""
+
+
+def _session(response: Response, cookie: tuple[str, int]) -> None:
+    token, max_age = cookie
+    response.set_cookie(auth.COOKIE, token, max_age=max_age, httponly=True, secure=PRODUCTION,
+                        samesite="strict", path="/")
+
+
+@app.get("/healthz", include_in_schema=False)
+def healthz():
+    """Container/proxy health without returning paths, credentials, market data or other private details."""
+    app_db = memory = None
+    try:
+        app_db, memory = connect(), connect_memory()
+        app_db.execute("SELECT 1").fetchone()
+        memory.execute("SELECT 1").fetchone()
+        return {"status": "ok"}
+    except Exception:
+        raise HTTPException(503, "unhealthy")
+    finally:
+        if app_db is not None:
+            app_db.close()
+        if memory is not None:
+            memory.close()
+
+
+def _auth(fn, *args):
+    try:
+        return fn(*args)
+    except auth.AuthError as e:
+        raise HTTPException(e.status, str(e))
+
+
+class SignupIn(BaseModel):
+    email: str
+    name: str
+    password: str
+    remember: bool = True
+
+
+class LoginIn(BaseModel):
+    email: str
+    password: str
+    code: str | None = None
+    remember: bool = False
+
+
+class PasswordIn(BaseModel):
+    current: str
+    new: str
+
+
+class PasswordOnlyIn(BaseModel):
+    password: str
+
+
+class CodeIn(BaseModel):
+    code: str
+    password: str | None = None
+
+
+@app.get("/api/auth/status")
+def auth_status(request: Request):
+    """Return this browser's account state without exposing other registered email addresses."""
+    return _auth(auth.status, request)
+
+
+@app.post("/api/auth/signup")
+def auth_signup(body: SignupIn, response: Response):
+    """Create a database account and sign the new account in."""
+    _session(response, _auth(auth.signup, body.email, body.name, body.password, body.remember))
+    return {"ok": True}
+
+
+@app.post("/api/auth/login")
+def auth_login(body: LoginIn, request: Request, response: Response):
+    _session(response, _auth(auth.login, body.email, body.password, body.code, body.remember, _client(request)))
+    return {"ok": True}
+
+
+@app.post("/api/auth/logout")
+def auth_logout(request: Request, response: Response):
+    auth.logout(request.cookies.get(auth.COOKIE))
+    response.delete_cookie(auth.COOKIE, path="/")
+    return {"ok": True}
+
+
+@app.post("/api/auth/logout-everywhere")
+def auth_logout_everywhere(request: Request, response: Response):
+    """Ends every session, this one too."""
+    auth.sign_out_everywhere(request.cookies.get(auth.COOKIE))
+    response.delete_cookie(auth.COOKIE, path="/")
+    return {"ok": True}
+
+
+@app.post("/api/auth/password")
+def auth_password(body: PasswordIn, request: Request, response: Response):
+    """A new password: every other session ends, this one carries on."""
+    _session(response, _auth(auth.change_password, request.cookies.get(auth.COOKIE), body.current, body.new))
+    return {"ok": True}
+
+
+@app.post("/api/auth/totp/start")
+def auth_totp_start(body: PasswordOnlyIn, request: Request):
+    """A new authenticator key for the phone; it is on once /api/auth/totp/confirm sees a code from it."""
+    return _auth(auth.totp_start, request.cookies.get(auth.COOKIE), body.password)
+
+
+@app.post("/api/auth/totp/confirm")
+def auth_totp_confirm(body: CodeIn, request: Request):
+    _auth(auth.totp_confirm, request.cookies.get(auth.COOKIE), body.code)
+    return {"ok": True}
+
+
+@app.post("/api/auth/totp/disable")
+def auth_totp_disable(body: CodeIn, request: Request):
+    _auth(auth.totp_disable, request.cookies.get(auth.COOKIE), body.password or "", body.code)
+    return {"ok": True}
 
 # UI bar size (minutes) -> interval the models were trained on.
 INTERVAL_FOR = {15: "15m", 60: "1h", 1440: "1d"}
-REFRESH_EVERY = 15  # seconds; Yahoo rate-limits aggressive polling
+REFRESH_EVERY = 15  # seconds between candle refreshes from MetaTrader 5 (the live price fills in between)
 WARMUP = 300        # candles of history fed to the indicators (EMA/RSI need warm-up)
 
-QUOTES_REFRESH_EVERY = 120  # seconds between background refreshes of every symbol
+QUOTES_REFRESH_EVERY = 120  # seconds between background refreshes of every pair
 IST = timezone(timedelta(hours=5, minutes=30))
 
 _last_refresh: dict[tuple[str, str], float] = {}
+_refreshing: set[tuple[str, str]] = set()  # (symbol, interval) with a background refresh running
+_refresh_lock = threading.Lock()
 _models: dict[str, lgb.Booster] = {}
 _lock = threading.Lock()
 _quotes_refreshing = threading.Event()
@@ -73,13 +227,13 @@ def market_for(market: str) -> str:
     return market
 
 
-def latest_model(conn, interval: str, market: str = "stocks"):
+def latest_model(conn, interval: str, market: str = "forex"):
     row = conn.execute(
         "SELECT id, name, path, metrics FROM models WHERE interval = ? AND market = ? "
         "ORDER BY active DESC, id DESC LIMIT 1", (interval, market),
     ).fetchone()
     if row is None:
-        raise HTTPException(503, f"No {market} {interval} model trained yet: Sanjay trains one within the hour")
+        raise HTTPException(503, f"No {market} {interval} model trained yet: the Chart Model trains one within the hour")
     return row
 
 
@@ -90,19 +244,29 @@ def load_booster(path: str) -> lgb.Booster:
         return _models[path]
 
 
+def worked_on(symbol: str) -> str:
+    """The symbol, if it is one of the three pairs; anything else is refused, so nothing else downloads."""
+    if symbol not in TICKERS:
+        raise HTTPException(404, f"{symbol} isn't worked on: only {', '.join(TICKERS)}")
+    return symbol
+
+
 @app.get("/api/candles")
 def candles(symbol: str, minutes: int, limit: int = 49):
+    symbol = worked_on(symbol)
     interval = interval_for(minutes)
     conn = connect()
     try:
         key = (symbol, interval)
-        if time.time() - _last_refresh.get(key, 0) > REFRESH_EVERY:
+        if not PREVIEW and time.time() - _last_refresh.get(key, 0) > REFRESH_EVERY:
             have = conn.execute("SELECT COUNT(*) FROM candles WHERE symbol=? AND interval=?", key).fetchone()[0]
-            try:
-                refresh(conn, symbol, interval, None if have == 0 else "5d")
-                _last_refresh[key] = time.time()
-            except Exception as e:  # serve what the DB already has if Yahoo is down
-                if have == 0:
+            if have:
+                _refresh_later(symbol, interval)  # the chart gets the stored candles now, not after MT5 answers
+            else:
+                try:
+                    refresh(conn, symbol, interval, None)
+                    _last_refresh[key] = time.time()
+                except Exception as e:
                     raise HTTPException(502, f"Download failed: {e}")
         rows = conn.execute(
             "SELECT ts, open, high, low, close, volume FROM candles WHERE symbol=? AND interval=? ORDER BY ts DESC LIMIT ?",
@@ -116,6 +280,21 @@ def candles(symbol: str, minutes: int, limit: int = 49):
     return [dict(zip(keys, r)) for r in reversed(rows)]
 
 
+
+@app.get("/api/live")
+def live_quote(symbol: str, minutes: int):
+    """The pair's price this second and its newest bars from MetaTrader 5 (app/live.py);
+    the chart polls it every second and falls back to /api/candles alone while live is False."""
+    symbol = worked_on(symbol)
+    interval_for(minutes)
+    return live.quote(symbol, minutes)
+
+
+@app.get("/api/live/prices")
+def live_prices():
+    """Every pair's MetaTrader 5 price this second; live False for a pair with none."""
+    return live.prices()
+
 class PredictIn(BaseModel):
     symbol: str
     market: str
@@ -123,76 +302,131 @@ class PredictIn(BaseModel):
     candles: list[dict]
 
 
+def _say_pct(prob_up: float) -> float:
+    return round(max(prob_up, 1 - prob_up) * 100, 1)
+
+
+def _refresh_soon(symbol: str, interval: str) -> None:
+    """A background refresh, at most once a minute per pair and bar size (a closed market keeps asking)."""
+    if not PREVIEW and time.time() - _last_refresh.get((symbol, interval), 0) > 60:
+        _refresh_later(symbol, interval)
+
+
+def chart_call(conn, symbol: str, interval: str, market: str = "forex", origin: str = "chart",
+               now: int | None = None, serve_autopilot: bool = True) -> dict:
+    """The Chart Model's call on the pair's newest FINAL candle, for the exact next bar (prediction_integrity).
+
+    The server decides the source candle from what it has stored, never from the browser's list: a browser that
+    counts a closed candle as forming, or sends a forming one, used to get a call for a candle already closed, or
+    one made on half a candle. Recorded once per model and target, with its timing; never rewritten."""
+    now = integrity.now_ms() if now is None else now
+    # A promoted Autopilot model's forecast was already issued on time for its exact target and is immutable; it is
+    # served as recorded (promoted_prediction only returns one whose target is not final yet).
+    automated = autopilot.promoted_prediction(symbol, interval, now=now) if serve_autopilot else None
+    if automated:
+        prob_up = automated["prob_up"]
+        state = "call" if automated.get('trade_eligible', abs(prob_up - .5) >= .05) else "wait"
+        return {**automated, "state": state, "calibrated": True, "prob_up": prob_up, "timing": "prospective",
+                "reason": "Forward-qualified shared-gate model" if state=='call' else "Qualified model: this forecast does not clear its frozen cost/signal rule",
+                "direction": "up" if prob_up >= .5 else "down", "probability": _say_pct(prob_up)}
+    times = [int(t) for t, in conn.execute(
+        "SELECT ts FROM candles WHERE symbol=? AND interval=? ORDER BY ts DESC LIMIT 3", (symbol, interval))][::-1]
+    refreshed = _last_refresh.get((symbol, interval))
+    source = integrity.latest_source(times, interval, now, int(refreshed * 1000) if refreshed else None)
+    if source is None:
+        _refresh_soon(symbol, interval)
+        return {"state": "waiting", "reason": "The newest candle is still forming or not stored final yet"}
+    target = integrity.target_of(source, interval)
+    end = integrity.final_at(target, interval)
+    when = integrity.timing(source, interval, now)
+    base = {"source_ts": source, "target_ts": target, "target_end": end, "issued_at": now, "timing": when}
+    if when == "expired":
+        _refresh_soon(symbol, interval)
+        return {**base, "state": "stale", "reason": "Stored candles are behind: the next candle has closed already"}
+    if integrity.in_rollover(source, interval):
+        return {**base, "state": "wait", "reason": "Rollover window (17:00 New York): the model is not trained here"}
+    model_id, name, path, metrics = latest_model(conn, interval, market)
+    hist = pd.read_sql(
+        "SELECT ts, open, high, low, close, volume FROM candles WHERE symbol=? AND interval=? AND ts<=? "
+        "ORDER BY ts DESC LIMIT ?", conn, params=(symbol, interval, source, WARMUP),
+    ).iloc[::-1].reset_index(drop=True)
+    raw = float(load_booster(path).predict(build(hist, interval).iloc[[-1]][FEATURES])[0])
+    cal = integrity.calibrate(raw, json.loads(metrics or "{}").get("calibrator"))
+    state, reason = integrity.decision(cal, interval)
+    shown = cal if cal is not None else raw
+    conn.execute(
+        "INSERT OR IGNORE INTO predictions (model_id, symbol, interval, ts, prob_up, source_ts, target_end, issued_ms, "
+        "prob_raw, calibrated, timing, origin) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        (model_id, symbol, interval, target, shown, source, end, now, raw, int(cal is not None), when, origin),
+    )
+    conn.commit()
+    return {**base, "state": state, "reason": reason, "model": name, "calibrated": cal is not None,
+            "prob_up": shown, "prob_up_raw": raw, "direction": "up" if shown >= .5 else "down",
+            "probability": _say_pct(shown)}
+
+
 @app.post("/api/predict")
 def predict(body: PredictIn):
-    if not body.candles:
-        raise HTTPException(400, "candles is empty")
+    """The Chart Model's call for the pair's next candle. `candles` is accepted for compatibility; the call is
+    always made on the newest final candle the server has stored. state: call | wait (no direction claimed) |
+    stale or waiting (no call: data behind or the candle still forming)."""
+    worked_on(body.symbol)
+    market_for(body.market)
     interval = interval_for(body.minutes)
-    last_ts = int(body.candles[-1]["time"])
     conn = connect()
     try:
-        model_id, _, path, _ = latest_model(conn, interval, market_for(body.market))
-        hist = pd.read_sql(
-            "SELECT ts, open, high, low, close, volume FROM candles WHERE symbol=? AND interval=? AND ts<=? "
-            "ORDER BY ts DESC LIMIT ?",
-            conn, params=(body.symbol, interval, last_ts, WARMUP),
-        ).iloc[::-1].reset_index(drop=True)
-        if hist.empty or int(hist["ts"].iloc[-1]) != last_ts:
-            raise HTTPException(409, "Candle not in DB yet — fetch /api/candles first")
-        row = build(hist, interval).iloc[[-1]]
-        prob_up = float(load_booster(path).predict(row[FEATURES])[0])
-        # The candle being predicted is the one right after the last closed one.
-        target_ts = last_ts + body.minutes * 60_000
-        conn.execute(
-            "INSERT OR IGNORE INTO predictions (model_id, symbol, interval, ts, prob_up) VALUES (?,?,?,?,?)",
-            (model_id, body.symbol, interval, target_ts, prob_up),
-        )
-        conn.commit()
+        return chart_call(conn, body.symbol, interval, market_for(body.market))
     finally:
         conn.close()
-    up = prob_up >= 0.5
-    return {"direction": "up" if up else "down", "probability": round((prob_up if up else 1 - prob_up) * 100, 1)}
 
 
 @app.get("/api/history")
 def history(symbol: str, minutes: int, limit: int = 12):
-    """Saved predictions for this symbol, scored against the candle that actually followed. Newest first."""
+    """Saved calls for this pair, each against the EXACT candle it was about, newest first.
+
+    Per target candle the first recorded call is kept (a later model's re-call of the same candle is not a new
+    forecast). Only calls issued on time (timing prospective) are scored; late ones, and rows recorded before
+    issue times were kept (unverified), are listed but never counted as right or wrong."""
+    worked_on(symbol)
     interval = interval_for(minutes)
-    step = minutes * 60_000
-    now_ms = int(time.time() * 1000)
+    now = integrity.now_ms()
     conn = connect()
     try:
         preds = conn.execute(
-            "SELECT ts, prob_up FROM predictions WHERE symbol=? AND interval=? ORDER BY ts DESC, id DESC LIMIT ?",
-            (symbol, interval, limit * 3),
+            "SELECT ts, prob_up, source_ts, timing, calibrated FROM predictions WHERE symbol=? AND interval=? "
+            "AND id IN (SELECT MIN(id) FROM predictions WHERE symbol=? AND interval=? GROUP BY ts) "
+            "ORDER BY ts DESC LIMIT ?", (symbol, interval, symbol, interval, limit * 3),
         ).fetchall()
-        out, seen = [], set()
-        for ts, prob_up in preds:
-            # ts is "last closed + one bar"; overnight the real next candle is the next session's first.
-            nxt = conn.execute(
-                "SELECT ts, close, high, low FROM candles WHERE symbol=? AND interval=? AND ts>=? ORDER BY ts LIMIT 1",
-                (symbol, interval, ts),
-            ).fetchone()
-            prev = conn.execute(
-                "SELECT close FROM candles WHERE symbol=? AND interval=? AND ts<? ORDER BY ts DESC LIMIT 1",
-                (symbol, interval, ts),
-            ).fetchone()
-            if not nxt or not prev or nxt[0] in seen or nxt[0] + step > now_ms:
-                continue  # outcome unknown yet, or already scored by a newer model
-            seen.add(nxt[0])
+        out = []
+        for ts, prob_up, source_ts, when, calibrated in preds:
+            # Older rows stored only "last candle + bar length" (a Saturday for a Friday's daily call)
+            source = int(source_ts) if source_ts is not None else int(ts) - minutes * 60_000
+            target = integrity.target_of(source, interval)
+            end = integrity.final_at(target, interval)
+            if end > now:
+                continue  # outcome not known yet
+            rows = dict(((int(t), (c, h, lo)) for t, c, h, lo in conn.execute(
+                "SELECT ts, close, high, low FROM candles WHERE symbol=? AND interval=? AND ts IN (?, ?)",
+                (symbol, interval, source, target))))
+            if source not in rows or target not in rows:
+                continue  # the exact candle is missing: never scored against a later one
+            before = rows[source][0]
+            close, high, low = rows[target]
             up = prob_up >= 0.5
-            start, close, high, low = nxt
-            before = prev[0]
             # An unchanged close has no direction: shown as flat and not scored (as the models train)
             actual = "up" if close > before else "down" if close < before else "flat"
+            status = "flat" if actual == "flat" else "scored" if when == "prospective" else \
+                "late" if when == "late" else "unverified"
             out.append({
-                "start": start,
-                "end": start + step,
+                "start": target,
+                "end": target + minutes * 60_000,
                 "predicted": "up" if up else "down",
                 "probability": round((prob_up if up else 1 - prob_up) * 100),
+                "calibrated": bool(calibrated),
                 "actual": actual,
                 "movePct": (close - before) / before * 100,
-                "hit": None if actual == "flat" else up == (actual == "up"),
+                "hit": up == (actual == "up") if status == "scored" else None,
+                "status": status,
                 # In price: the close before, this candle's close, and how far it went up and down on the way
                 "prevClose": before,
                 "close": close,
@@ -206,6 +440,32 @@ def history(symbol: str, minutes: int, limit: int = 12):
         return out
     finally:
         conn.close()
+
+
+def _refresh_later(symbol: str, interval: str) -> None:
+    """Refreshes the pair's candles from MetaTrader 5 in the background, one refresh per pair and bar size at a time.
+    A busy terminal (fetching history for another program) once held every chart request for minutes."""
+    key = (symbol, interval)
+    with _refresh_lock:
+        if key in _refreshing:
+            return
+        _refreshing.add(key)
+
+    def run():
+        conn = None
+        try:
+            conn = connect()
+            refresh(conn, symbol, interval, "5d")
+            _last_refresh[key] = time.time()
+        except Exception:
+            pass  # MetaTrader 5 off or busy: the chart keeps the stored candles and the next poll tries again
+        finally:
+            if conn is not None:
+                conn.close()
+            with _refresh_lock:
+                _refreshing.discard(key)
+
+    threading.Thread(target=run, daemon=True, name=f"refresh {symbol} {interval}").start()
 
 
 def _refresh_all_quotes():
@@ -223,9 +483,12 @@ def _refresh_all_quotes():
 
 
 def _freshen_quotes() -> None:
-    """Refresh every symbol's 15-minute candles in the background when the last refresh is older than
-    QUOTES_REFRESH_EVERY: the pages showing a price now (the chart picker, Trikal) stay current."""
+    """Refresh every pair's 15-minute candles in the background when the last refresh is older than
+    QUOTES_REFRESH_EVERY: the pages showing a price now (the chart picker, the Final Prediction, Paper Trading)
+    stay current."""
     global _quotes_last
+    if PREVIEW:
+        return
     if not _quotes_refreshing.is_set() and time.time() - _quotes_last > QUOTES_REFRESH_EVERY:
         _quotes_refreshing.set()
         _quotes_last = time.time()
@@ -234,7 +497,7 @@ def _freshen_quotes() -> None:
 
 @app.get("/api/quotes")
 def quotes():
-    """Last price, change vs previous session close and today's 15m closes for every symbol, from the DB.
+    """Last price, change vs the previous day's close and today's 15m closes for every pair, from the DB.
 
     Triggers a background refresh when stale, so the next poll gets fresher numbers.
     """
@@ -264,8 +527,9 @@ def quotes():
 
 
 @app.get("/api/models")
-def models(market: str = "stocks"):
-    """Name and walk-forward accuracy of the active model of each interval of a market (stocks | forex)."""
+def models(market: str = "forex"):
+    """Name and walk-forward accuracy of the active model of each interval (market: forex)."""
+    market_for(market)
     conn = connect()
     try:
         out = {}
@@ -275,59 +539,16 @@ def models(market: str = "stocks"):
             except HTTPException:
                 continue
             m = json.loads(metrics or "{}")
-            out[interval] = {"name": name, "accuracy": m.get("accuracy"), "confident_accuracy": m.get("confident_accuracy")}
+            out[interval] = {
+                "name": name, "accuracy": m.get("accuracy"),
+                "confident_accuracy": m.get("confident_accuracy"),
+                "majority_accuracy": m.get("majority_accuracy"),
+                "edge_vs_majority_pp": m.get("edge_vs_majority_pp"),
+                "quality": m.get("quality"), "per_symbol": m.get("per_symbol", {}),
+            }
         return out
     finally:
         conn.close()
-
-
-class AskIn(BaseModel):
-    question: str
-
-
-def _teacher_call(fn, *args):
-    try:
-        return fn(*args)
-    except ClaudeError as e:
-        raise HTTPException(503, f"Teacher unavailable: {e}")
-    except RuntimeError as e:  # knowledge disk not connected
-        raise HTTPException(503, str(e))
-
-
-@app.post("/api/teacher/ask")
-def teacher_ask(body: AskIn):
-    question = body.question.strip()
-    if not question:
-        raise HTTPException(400, "question is empty")
-    return _teacher_call(teacher.answer, question[:4000])
-
-
-@app.post("/api/teacher/review")
-def teacher_review(body: AskIn):
-    return _teacher_call(teacher.review, body.question[:2000])
-
-
-@app.get("/api/teacher/status")
-def teacher_status():
-    return _teacher_call(teacher.status)
-
-
-@app.get("/api/teacher/history")
-def teacher_history(limit: int = 30):
-    return _teacher_call(teacher.history, min(limit, 200))
-
-
-@app.get("/api/teacher/lesson/{topic_id}")
-def teacher_lesson(topic_id: int):
-    found = _teacher_call(teacher.lesson, topic_id)
-    if found is None:
-        raise HTTPException(404, "Lesson not learned yet")
-    return found
-
-
-@app.get("/api/teacher/mistakes")
-def teacher_mistakes():
-    return _teacher_call(teacher.mistakes)
 
 
 def _view(fn, *args):
@@ -335,241 +556,354 @@ def _view(fn, *args):
         return fn(*args)
     except RuntimeError as e:  # E: disk not connected or locked
         raise HTTPException(503, str(e))
+    except (ai_analyst.AnswerError, paper.PaperError, broker.BrokerError) as e:  # an answer or order not taken
+        raise HTTPException(400, str(e))
 
 
 @app.get("/api/overview")
 def overview_view():
-    """Whether every model is doing its job, Trikal's strongest calls, the scorecard and the latest news."""
+    """Whether every part is doing its job, the Final Prediction's strongest calls and the scorecard."""
     view = _view(overview.view)
-    view["models"] += [keeper.health(), krishna.health()]
+    view["models"].append(monitor.health())
     return view
 
 
-def _interval(interval: str) -> str:
-    if interval not in datastore.INTERVALS:
-        raise HTTPException(400, f"interval must be one of {list(datastore.INTERVALS)}")
-    return interval
+@app.get("/api/monitor")
+def monitor_view():
+    """What is wrong now, and what the Health Monitor fixed or found lately."""
+    return _view(monitor.view)
 
 
-@app.get("/api/data/summary")
-def data_summary():
-    """How far market.db's history goes per bar size, the sessions missing, and the downloads' state."""
-    return {**_view(datastore.summary), "keeper": keeper.view()}
+@app.post("/api/monitor/check")
+def monitor_check():
+    """Check everything now (with the safe fix), instead of waiting for the next 10-minute round."""
+    _view(monitor.run_check)
+    return _view(monitor.view)
 
 
-@app.get("/api/data/symbols")
-def data_symbols(interval: str, page: int = 1, q: str = ""):
-    """One page (20) of every symbol downloaded at a bar size, with its bars, first and last day, days missing."""
-    return _view(datastore.symbols, _interval(interval), page, q.strip()[:40])
+@app.get("/api/prediction")
+def prediction_view():
+    """The Final Prediction with each pair's price now, every model's scorecard and its scored past calls."""
+    _freshen_quotes()  # its "now" column comes from the latest 15-minute candles
+    return _view(final_prediction.view)
 
 
-@app.get("/api/data/bars")
-def data_bars(interval: str, symbol: str, page: int = 1):
-    """One page (20) of a symbol's bars at a bar size, newest first."""
-    return _view(datastore.bars, _interval(interval), symbol[:30], page)
+@app.get("/api/ai")
+def ai_view():
+    """The AI Analyst: today's prompt to copy, whether answers are taken now, the answers pasted so far."""
+    return _view(ai_analyst.view)
 
 
-@app.post("/api/data/sync")
-def data_sync():
-    """Start the downloads now (NSE bhavcopy, then Yahoo 1m/15m/1h/daily) instead of waiting for 19:00."""
-    return {"started": keeper.sync_now(), "keeper": keeper.view()}
+class AnswerIn(BaseModel):
+    source: str
+    text: str
 
 
-@app.get("/api/backtest")
-def backtest_view(run: int | None = None):
-    """Every one-year backtest run, and one finished run's results and days (the latest unless `run` says)."""
-    return _view(backtest.view, run)
+@app.post("/api/ai/answer")
+def ai_answer(body: AnswerIn):
+    """A reply pasted from Claude, ChatGPT, DeepSeek or another AI chat: checked, saved, and taken by the Final
+    Prediction at once."""
+    _view(ai_analyst.answer, body.source, body.text)
+    return _view(ai_analyst.view)
 
 
-@app.get("/api/backtest/day")
-def backtest_day(run: int, date: str, page: int = 1, q: str = "", show: str = "all", sort: str = "confidence"):
-    """One page (20) of a session's calls in a run: every company called that day and how each turned out."""
-    if show not in backtest.SHOWS or sort not in backtest.SORTS:
-        raise HTTPException(400, f"show must be one of {list(backtest.SHOWS)}, sort one of {list(backtest.SORTS)}")
-    return _view(backtest.day_calls, run, date[:10], page, q.strip()[:40], show, sort)
+@app.get("/api/ai-review")
+def ai_review_view():
+    """The header's AI switch, the 1h trades waiting for an AI review, the latest decided ones and the newest replay."""
+    return _view(ai_review.view)
 
 
-@app.get("/api/backtest/companies")
-def backtest_companies(run: int, page: int = 1, q: str = "", sort: str = "right"):
-    """One page (20) of every company's year in a run: calls, right, turnover."""
-    if sort not in backtest.COMPANY_SORTS:
-        raise HTTPException(400, f"sort must be one of {list(backtest.COMPANY_SORTS)}")
-    return _view(backtest.companies, run, page, q.strip()[:40], sort)
+class AiSwitchIn(BaseModel):
+    on: bool
 
 
-@app.get("/api/backtest/company")
-def backtest_company(run: int, symbol: str):
-    """A company's totals and every call it got in a run."""
-    found = _view(backtest.company, run, symbol[:30])
+@app.post("/api/ai-review/switch")
+def ai_review_switch(body: AiSwitchIn):
+    """Change the paper review policy and the daily AI Analyst participation setting."""
+    _view(ai_review.set_enabled, body.on)
+    return _view(ai_review.view)
+
+
+class ReviewIn(BaseModel):
+    id: int
+    source: str
+    text: str
+
+
+@app.post("/api/ai-review/answer")
+def ai_review_answer(body: ReviewIn):
+    """An AI's reply to one trade's review prompt, pasted back within its deadline."""
+    _view(ai_review.answer, body.id, body.source, body.text)
+    return _view(ai_review.view)
+
+
+@app.get("/api/lessons/{topic_id}")
+def lesson_view(topic_id: int):
+    """A lesson from the lessons database: the ones an AI answer cites open from the Final Prediction page."""
+    found = _view(lessons_db.lesson, topic_id)
     if found is None:
-        raise HTTPException(404, f"{symbol} got no calls in run {run}")
+        raise HTTPException(404, "No such lesson")
     return found
 
 
-class BacktestIn(BaseModel):
-    cutoff: str | None = None
-    retrain: str = "once"  # "quarter" or "month": a fresh model for each stretch of the test year
-    history: str = "all"  # "10y" or "5y": each model learns only that many years of sessions
+@app.get("/api/chart-model")
+def chart_model_view(market: str = "forex"):
+    """The Chart Model's latest daily call on every pair and how its daily model tested."""
+    return _view(chart_model.view, market_for(market))
 
 
-@app.post("/api/backtest/run")
-def backtest_run(body: BacktestIn):
-    """Start a backtest in the background: train before the cutoff (default a year back), call every day after,
-    retraining every quarter or month of that year, on all history or only the last 10 or 5 years, as asked."""
-    cutoff = None
-    if body.cutoff:
-        try:
-            cutoff = datetime.strptime(body.cutoff, "%Y-%m-%d").date()
-        except ValueError:
-            raise HTTPException(400, "cutoff must be a date like 2025-10-30")
-        if not datetime(1998, 1, 1).date() <= cutoff <= (datetime.now() - timedelta(days=30)).date():
-            raise HTTPException(400, "pick a cutoff from 1998 up to a month ago: the model needs years to learn "
-                                     "from and at least a month to be tested on")
-    if body.retrain not in backtest.RETRAINS:
-        raise HTTPException(400, f"retrain must be one of {list(backtest.RETRAINS)}")
-    if body.history not in backtest.HISTORY:
-        raise HTTPException(400, f"history must be one of {list(backtest.HISTORY)}")
-    return {"started": backtest.start(cutoff, body.retrain, body.history), **backtest.view()}
+class ResearchIn(BaseModel):
+    interval: str = "1h"
+    max_days: int = Field(default=1260, ge=250, le=5000)
+    costs_bps: dict[str, float] | None = None
 
 
-@app.post("/api/backtest/pause")
-def backtest_pause():
-    """Freeze the running backtest where it stands; Continue picks it up from there."""
-    return {"done": backtest.pause(), **backtest.view()}
+@app.get("/api/trade-filter")
+def trade_filter_view():
+    from . import trade_shadow
+    return _view(trade_shadow.view)
 
 
-@app.post("/api/backtest/resume")
-def backtest_resume():
-    """Let a paused backtest go on."""
-    return {"done": backtest.resume(), **backtest.view()}
+@app.get("/api/profit-filter")
+def profit_filter_view():
+    from . import profit_shadow
+    return _view(profit_shadow.view)
 
 
-class BacktestAutoIn(BaseModel):
-    on: bool
-    step: str = "session"  # how far each next cutoff moves: "session", "week" or "month"
-    runs: int = 10
-    retrain: str = "once"
-    history: str = "all"
+@app.get("/api/research")
+def research_view(interval: str = "1h"):
+    if interval not in research.MINUTES:
+        raise HTTPException(400, "Choose 15m, 1h or 1d")
+    return research.view(interval)
 
 
-@app.post("/api/backtest/auto")
-def backtest_auto(body: BacktestAutoIn):
-    """Turn Auto run on or off: each next backtest starts by itself, its cutoff a step after the last run's."""
-    for name, value, allowed in (("step", body.step, backtest.STEPS), ("retrain", body.retrain, backtest.RETRAINS),
-                                 ("history", body.history, backtest.HISTORY)):
-        if value not in allowed:
-            raise HTTPException(400, f"{name} must be one of {list(allowed)}")
-    if not 1 <= body.runs <= 100:
-        raise HTTPException(400, "runs must be from 1 to 100")
-    backtest.set_auto(body.on, body.step, body.runs, body.retrain, body.history)
-    return backtest.view()
-
-
-@app.get("/api/krishna")
-def krishna_view():
-    """What is wrong now, what Krishna fixed or found lately, and its latest daily review."""
-    return _view(krishna.view)
-
-
-@app.post("/api/krishna/check")
-def krishna_check():
-    """Check everything now (with the safe fixes), instead of waiting for the next 10-minute round."""
-    _view(krishna.run_check)
-    return _view(krishna.view)
-
-
-@app.post("/api/krishna/review")
-def krishna_review():
-    """Write today's review now. Takes a few minutes: the best AI plan reads every scorecard first."""
+@app.post("/api/research", status_code=202)
+def research_start(body: ResearchIn, request: Request):
+    user = _auth(auth.status, request).get("user")
+    if not user or user.get("role") != "owner":
+        raise HTTPException(403, "Only the workspace owner can start training experiments.")
     try:
-        _view(krishna.review, True)
-    except ClaudeError as e:
-        raise HTTPException(503, f"No AI plan could write the review right now: {e}")
-    return _view(krishna.view)
+        config = research.validate_config(body.interval, body.costs_bps, body.max_days)
+        return research.start(config)
+    except ValueError as exc:
+        raise HTTPException(409 if "already running" in str(exc) else 400, str(exc))
 
 
-@app.get("/api/trikal")
-def trikal_view():
-    """Trikal's latest call with each symbol's price now, every model's scorecard, Trikal's scored calls and
-    Narad's and Drona's activity."""
-    _freshen_quotes()  # its "now" column comes from the latest 15-minute candles
-    return _view(trikal.view)
+@app.get("/api/research/{run_id}")
+def research_report(run_id: str):
+    # Resolve only IDs returned by the registry, never a caller-controlled filesystem path.
+    record = next((r for r in research.records() if r["id"] == run_id), None)
+    if record is None:
+        raise HTTPException(404, "Experiment not found")
+    return JSONResponse(record, headers={"Content-Disposition": f'attachment; filename="experiment-{record["id"]}.json"'})
 
 
-@app.get("/api/news")
-def news_view(scope: str = "tracked", symbol: str = "", limit: int = 60):
-    """Narad's notes (tracked stocks, help requests or all) with Drona's answers."""
-    return _view(narad.feed, scope, symbol, max(1, min(limit, 300)))
+class AutopilotIn(BaseModel):
+    enabled: bool
 
 
-@app.get("/api/readers")
-def readers_view():
-    """Every reader Narad uses (each Gemini and Groq key, and Ollama) with what it is doing and has done."""
-    return _view(narad.readers_view)
+@app.get("/api/autopilot")
+def autopilot_view():
+    return _view(autopilot.view)
 
 
-@app.get("/api/writers")
-def writers_view():
-    """Drona's writers (agy on the Google AI Pro quota): state, calls and tokens in the last 24 h and 7 days."""
-    return _view(teacher.writers_view)
+@app.post("/api/autopilot")
+def autopilot_control(body: AutopilotIn, request: Request):
+    user = _auth(auth.status, request).get("user")
+    if not user or user.get("role") != "owner":
+        raise HTTPException(403, "Only the workspace owner can change automation.")
+    autopilot.store.set_enabled(body.enabled)
+    if body.enabled:
+        autopilot.start()
+    return _view(autopilot.view)
 
 
-class KeyIn(BaseModel):
-    provider: str
-    key: str
-    name: str = ""
-
-
-# Only this laptop reaches the server (127.0.0.1), and these take JSON or DELETE, which another website in
-# the browser can't send here without a CORS preflight this server never allows.
-@app.post("/api/keys")
-def add_key(body: KeyIn):
-    """Check a Gemini or Groq key with its provider, store it and start reading the news with it."""
-    try:
-        return narad.add_key(body.provider, body.key, body.name)
-    except ValueError as e:
-        raise HTTPException(400, str(e))
-
-
-class PauseIn(BaseModel):
-    paused: bool
-
-
-@app.post("/api/keys/{kid}/pause")
-def pause_key(kid: str, body: PauseIn):
-    """Pause or resume a key without removing it."""
-    if not narad.pause_key(kid, body.paused):
-        raise HTTPException(404, "No such key")
-    return {"id": kid, "paused": body.paused}
-
-
-@app.delete("/api/keys/{kid}")
-def remove_key(kid: str):
-    if not narad.remove_key(kid):
-        raise HTTPException(404, "No such key")
-    return {"removed": kid}
-
-
-@app.get("/api/sanjay")
-def sanjay_view(market: str = "stocks"):
-    """Sanjay's latest daily call on every symbol of a market (stocks | forex) and how its daily model tested."""
-    return _view(autolearn.view, market_for(market))
-
-
-@app.get("/api/world")
-def world_view():
-    """Chanakya's latest call and the overnight moves it read."""
-    return _view(chanakya.view)
+@app.get("/api/pair-model")
+def pair_model_view():
+    """The Pair Moves Model's latest call and the daily moves it read."""
+    return _view(pair_model.view)
 
 
 @app.get("/api/scores")
 def scores_view():
-    """Chitragupta's track records and the latest scored calls."""
-    return _view(chitragupta.view)
+    """The Scorekeeper's track records and the latest scored calls."""
+    return _view(scorekeeper.view)
+
+
+@app.get("/api/paper")
+def paper_view():
+    """Paper Trading: the account, each pair's price, call and position, the trades and the trust check."""
+    _freshen_quotes()
+    return _view(paper.view)
+
+
+class OrderIn(BaseModel):
+    symbol: str
+    side: str      # buy | sell
+    lots: int = 1
+
+
+@app.post("/api/paper/order")
+def paper_order(body: OrderIn):
+    """A manual paper trade at the price now."""
+    _view(paper.place, worked_on(body.symbol), body.side, body.lots)
+    return _view(paper.view)
+
+
+class CloseIn(BaseModel):
+    id: int
+
+
+@app.post("/api/paper/close")
+def paper_close(body: CloseIn):
+    """Close an open paper trade at the price now."""
+    _view(paper.close, body.id)
+    return _view(paper.view)
+
+
+@app.post("/api/paper/settings")
+def paper_settings(body: dict):
+    """Change Paper Trading's settings (auto mode, lots, limits, the gold contract, USDINR…)."""
+    _view(paper.save_settings, body)
+    return _view(paper.view)
+
+
+class SwitchIn(BaseModel):
+    on: bool
+
+
+@app.post("/api/paper/kill")
+def paper_kill(body: SwitchIn):
+    """The kill switch: on closes every open paper trade and the broker positions in the three contracts, and allows
+    no new order, paper or broker, until it is off."""
+    _view(paper.kill, body.on)
+    if body.on and broker.connection():
+        conn = _view(connect)
+        try:
+            broker.flatten(conn, "kill switch")
+        finally:
+            conn.close()
+    return _view(paper.view)
+
+
+@app.get("/api/desk")
+def desk_view():
+    """For the top bar and the dashboard: the paper account, the broker, today's AI prompt, the exchanges' hours."""
+    return _view(overview.desk)
+
+
+@app.get("/api/broker")
+def broker_view():
+    """The OpenAlgo connection, the contracts, the broker account and every order CandleCast sent."""
+    return _view(broker.view)
+
+
+class ConnectIn(BaseModel):
+    host: str
+    apikey: str
+
+
+@app.post("/api/broker/connect")
+def broker_connect(body: ConnectIn):
+    """Save OpenAlgo's address and API key (in %APPDATA%, never in git or the cloud), then test them."""
+    _view(broker.save_connection, body.host, body.apikey)
+    return _view(broker.test)
+
+
+@app.post("/api/broker/disconnect")
+def broker_disconnect():
+    broker.forget()
+    return _view(broker.view)
+
+
+@app.post("/api/broker/test")
+def broker_test():
+    """Ask OpenAlgo now: the broker, analyze or live, and the three contracts with their lot sizes."""
+    return _view(broker.test)
+
+
+@app.post("/api/broker/settings")
+def broker_settings(body: dict):
+    """Auto mode at the broker, lots, the capital the daily loss limit uses, and the live-orders override."""
+    _view(broker.save_settings, body)
+    return _view(broker.view)
+
+
+class BrokerOrderIn(BaseModel):
+    pair: str
+    side: str
+    lots: int = 1
+
+
+@app.post("/api/broker/order")
+def broker_order(body: BrokerOrderIn):
+    """A manual order at market through OpenAlgo."""
+    _view(broker.order, worked_on(body.pair), body.side, body.lots)
+    return _view(broker.view)
+
+
+class PairIn(BaseModel):
+    pair: str
+
+
+@app.post("/api/broker/close")
+def broker_close(body: PairIn):
+    """Flatten one pair's contract at the broker."""
+    _view(broker.close, worked_on(body.pair))
+    return _view(broker.view)
+
+
+class ResetIn(BaseModel):
+    confirm: str
+
+
+@app.post("/api/paper/reset")
+def paper_reset(body: ResetIn):
+    """Delete every paper trade and start the account again (the settings stay). confirm must be RESET."""
+    if body.confirm != "RESET":
+        raise HTTPException(400, 'confirm must be "RESET"')
+    _view(paper.reset)
+    return _view(paper.view)
+
+
+def _alert_pct() -> int:
+    """The Storage page's warning level (trading.db meta), or the default while the data folder can't be read."""
+    try:
+        conn = connect()
+    except RuntimeError:
+        return monitor.ALERT_PCT
+    try:
+        return monitor.alert_pct(conn)
+    finally:
+        conn.close()
+
+
+@app.get("/api/storage")
+def storage_view(refresh: bool = False):
+    """Each database here and in Cloudflare R2, and how full the 10 GB is (R2 is asked at most every 10 minutes,
+    or now with refresh=true)."""
+    return cloud.storage_view(_alert_pct(), refresh)
+
+
+class StorageIn(BaseModel):
+    alert_pct: int
+
+
+@app.post("/api/storage/settings")
+def storage_settings(body: StorageIn):
+    """The Storage page's warning level: 70, 80 or 90% full."""
+    if body.alert_pct not in (70, 80, 90):
+        raise HTTPException(400, "alert_pct must be 70, 80 or 90")
+    conn = _view(connect)
+    try:
+        set_meta(conn, "storage", {"alert_pct": body.alert_pct})
+    finally:
+        conn.close()
+    return cloud.storage_view(body.alert_pct)
 
 
 class UIFiles(StaticFiles):
-    """The built UI. Unknown non-API paths get index.html, so reloading a page such as /teacher works."""
+    """The built UI. Unknown non-API paths get index.html, so reloading a page such as /prediction works."""
 
     async def get_response(self, path, scope):
         try:

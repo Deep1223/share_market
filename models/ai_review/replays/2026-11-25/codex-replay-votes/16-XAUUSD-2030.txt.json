@@ -1,0 +1,5 @@
+{
+  "source": "codex",
+  "prompt_sha256": "74f8fd6e6516106caf19da3471e2660994db62d870742ced2930c945d5f2573e",
+  "reply": "{\n  \"symbol\": \"XAUUSD\",\n  \"decision_at\": \"2026-11-25 20:30\",\n  \"decision\": \"WAIT\",\n  \"confidence\": \"low\",\n  \"reasons\": [\n    \"Across 6,721 selected calls, direction accuracy was 50.1% and the average result was -3.2 bps after costs.\",\n    \"The 50.9% up probability and 85 bps high-low forecast do not establish an expected gain above the 3 bps cost.\",\n    \"Gold closed near the session low after falling 4.67% over 24 bars. RSI at 29.1 alone gives little evidence of an imminent rebound.\"\n  ],\n  \"risks\": [\n    \"Continued selling could push the next close below entry.\",\n    \"A rebound of less than 3 bps would still leave a net loss.\"\n  ],\n  \"checked\": []\n}"
+}

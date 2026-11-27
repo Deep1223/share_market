@@ -19,7 +19,11 @@ export default {content: [
         up: 'rgb(var(--up) / <alpha-value>)',
         down: 'rgb(var(--down) / <alpha-value>)',
         accent: 'rgb(var(--accent) / <alpha-value>)',
+        primary: 'rgb(var(--primary) / <alpha-value>)',
       },
+      boxShadow: { panel: '0 2px 12px rgb(20 29 53 / 0.035)' },
+      // One corner size everywhere (--radius in design-system.css); rounded-full and rounded-sm stay as they are.
+      borderRadius: { DEFAULT: '6px', md: '6px', lg: '6px', xl: '6px', '2xl': '6px', '3xl': '6px' },
     },
   },
 }

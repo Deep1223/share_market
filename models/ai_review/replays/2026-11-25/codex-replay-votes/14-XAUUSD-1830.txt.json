@@ -1,0 +1,5 @@
+{
+  "source": "codex",
+  "prompt_sha256": "862e52b65ce74b56ba34d066d67dd471a270c42f7c6a43fbb1ac027c3e7ee28f",
+  "reply": "{\n  \"symbol\": \"XAUUSD\",\n  \"decision_at\": \"2026-11-25 18:30\",\n  \"decision\": \"WAIT\",\n  \"confidence\": \"low\",\n  \"reasons\": [\n    \"Across 6,719 selected calls, the model was 50.1% right and averaged -3.1 bps after costs.\",\n    \"The 51.2% up probability gives little directional conviction, and the expected 89 bps range measures volatility. There is no clear expected gain above the 3.0 bps cost.\",\n    \"The latest rebound followed a sharp selloff, and price remains below the 20-, 50-, and 200-hour EMAs.\"\n  ],\n  \"risks\": [\n    \"The rebound could fade and selling could resume.\",\n    \"A flat close or a gain smaller than the round-trip cost would produce a net loss.\"\n  ],\n  \"checked\": []\n}"
+}

@@ -1,0 +1,5 @@
+{
+  "source": "codex",
+  "prompt_sha256": "ffd8e56e52ad6fa2d149ed02ce9d1e80498c446299bd206977a75f8593c0333d",
+  "reply": "{\n  \"symbol\": \"XAUUSD\",\n  \"decision_at\": \"2026-11-25 07:30\",\n  \"decision\": \"WAIT\",\n  \"confidence\": \"low\",\n  \"reasons\": [\n    \"Across 6,708 selected calls, the model got direction right 50.1% of the time and averaged -3.1 bps after costs.\",\n    \"The 56.1% up probability and 59 bps expected range do not establish an expected close-to-close gain above the 3.0 bps cost.\",\n    \"The last three closes fell, and gold remains below its 20-, 50-, and 200-hour EMAs.\"\n  ],\n  \"risks\": [\n    \"Continued selling could push gold below the recent 3533.69 low.\",\n    \"A rebound of less than about $1.06 per ounce would still lose after costs.\"\n  ],\n  \"checked\": []\n}"
+}

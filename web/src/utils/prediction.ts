@@ -5,7 +5,6 @@ import type {
   Confidence,
   Direction,
   Factor,
-  HistoryEntry,
   Instrument,
   Prediction } from
 '../types/market';
@@ -31,7 +30,7 @@ export function seededRandom(seed: string): () => number {
   };
 }
 
-/** Typical traded volume per candle (shares for stocks, ticks for forex). */
+/** Typical traded volume (ticks) per candle. */
 export function baseVolume(instrument: Instrument, minutes: number): number {
   const per15 = instrument.symbol.includes('/') ? 2000 : 2e8 / instrument.price;
   return per15 * minutes / 15;
@@ -128,8 +127,9 @@ function confidenceFor(probability: number): Confidence {
 }
 
 /**
- * Built-in indicator engine. Swap this for your own model, or set a model endpoint in
- * Settings — the remote answer overrides direction & probability (see withRemote).
+ * Built-in indicator readings: a weighted score of trend, MACD, RSI, momentum and volume. Its 51–84 "probability"
+ * is a scaled score, never calibrated against outcomes, so the result is state 'none': the UI shows it only as
+ * indicator readings, never as a call or a chance. The model's answer replaces it (see withRemote).
  */
 export function predictNext(instrument: Instrument, minutes: number, candles: Candle[]): Prediction {
   const last = candles[candles.length - 1];
@@ -140,7 +140,7 @@ export function predictNext(instrument: Instrument, minutes: number, candles: Ca
   const direction: Direction = score >= 0.5 ? 'up' : 'down';
   const probability = Math.round(clamp(51 + Math.abs(score - 0.5) * 80, 51, 84));
 
-  // No model predicts how far the price goes, only which way: the target is this stock's typical
+  // No model predicts how far the price goes, only which way: the target is this pair's typical
   // candle-to-candle move (median of the last 20) in the called direction, so it comes from real data.
   const recent21 = candles.slice(-21).map((c) => c.close);
   const changes = recent21.slice(1).map((c, i) => Math.abs(c - recent21[i])).sort((a, b) => a - b);
@@ -156,6 +156,8 @@ export function predictNext(instrument: Instrument, minutes: number, candles: Ca
   const stopDist = clamp(atr * 0.9, move * 0.5, move * 1.2);
 
   return {
+    state: 'none',
+    reason: 'No model call yet: indicator readings only (not a probability)',
     direction,
     probability,
     expectedMovePct: move / open * 100,
@@ -167,8 +169,30 @@ export function predictNext(instrument: Instrument, minutes: number, candles: Ca
   };
 }
 
-/** Applies a remote model's direction/probability, mirroring the price levels if it disagrees. */
-export function withRemote(p: Prediction, remote: {direction: Direction;probability: number;}): Prediction {
+interface RemoteCall {
+  state: 'call' | 'wait' | 'stale' | 'waiting';
+  reason?: string;
+  direction?: Direction;
+  probability?: number;
+  probUp?: number;
+  calibrated?: boolean;
+  timing?: 'prospective' | 'late';
+  source?: 'autopilot';
+  candidateId?: string;
+}
+
+/**
+ * Applies the model's answer. A call or a wait carries the model's own probability (calibrated when it says so);
+ * stale/waiting means the model made no call, so the indicator readings stay state 'none'. The price levels are
+ * mirrored when the model leans the other way.
+ */
+export function withRemote(p: Prediction, remote: RemoteCall): Prediction {
+  if ((remote.state !== 'call' && remote.state !== 'wait') || remote.direction === undefined || remote.probability === undefined) {
+    return { ...p, state: 'none', reason: remote.reason ?? p.reason };
+  }
+  p = { ...p, source: remote.source, candidateId: remote.candidateId, state: remote.state, reason: remote.reason,
+    upPct: remote.probUp === undefined ? undefined : Math.round(remote.probUp * 1000) / 10,
+    calibrated: remote.calibrated, timing: remote.timing };
   const probability = Math.round(clamp(remote.probability, 0, 100));
   if (remote.direction === p.direction) return { ...p, probability, confidence: confidenceFor(probability) };
   const o = p.candle.open;
@@ -180,33 +204,4 @@ export function withRemote(p: Prediction, remote: {direction: Direction;probabil
     candle: { ...p.candle, close: 2 * o - p.candle.close, high: 2 * o - p.candle.low, low: 2 * o - p.candle.high },
     stopLoss: 2 * o - p.stopLoss
   };
-}
-
-export function historyEntry(prediction: Prediction, closed: Candle, minutes: number): HistoryEntry {
-  const actual: Direction = closed.close >= closed.open ? 'up' : 'down';
-  return {
-    start: closed.time,
-    end: closed.time + minutes * 60_000,
-    predicted: prediction.direction,
-    probability: prediction.probability,
-    actual,
-    movePct: (closed.close - closed.open) / closed.open * 100,
-    hit: actual === prediction.direction,
-    prevClose: closed.open,
-    close: closed.close,
-    high: closed.high,
-    low: closed.low,
-    highPct: (closed.high - closed.open) / closed.open * 100,
-    lowPct: (closed.low - closed.open) / closed.open * 100
-  };
-}
-
-/** Real backtest: re-runs the model on the data available before each of the last `count` candles. Newest first. */
-export function predictionHistory(instrument: Instrument, minutes: number, candles: Candle[], count = 12): HistoryEntry[] {
-  const entries: HistoryEntry[] = [];
-  const from = Math.max(10, candles.length - count);
-  for (let i = from; i < candles.length; i++) {
-    entries.push(historyEntry(predictNext(instrument, minutes, candles.slice(0, i)), candles[i], minutes));
-  }
-  return entries.reverse();
 }

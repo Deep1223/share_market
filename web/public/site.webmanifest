@@ -1,0 +1,13 @@
+{
+  "name": "CandleCast — Your Forex Workspace",
+  "short_name": "CandleCast",
+  "description": "A focused research and trading workspace for XAU/USD, EUR/USD and GBP/USD.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f7f8fc",
+  "theme_color": "#5755d9",
+  "icons": [
+    { "src": "/brand/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/brand/icon-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

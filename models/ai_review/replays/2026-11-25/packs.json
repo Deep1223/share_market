@@ -1,0 +1,139 @@
+{
+  "made_at": "2026-11-27T02:53:31+05:30",
+  "model_id": "f5bf595101a9d4c8ba532ec1",
+  "packs": {
+    "01-XAUUSD-0530.txt": {
+      "row": 2,
+      "symbol": "XAUUSD",
+      "decision_at": "2026-11-25 05:30",
+      "sha256": "8d7c343de49cfb04a10d1e7e0969911df75bf3b2314eaad5471cfb86f2bc94df",
+      "newest_bar_in_prompt": "2026-11-25 04:30"
+    },
+    "02-XAUUSD-0630.txt": {
+      "row": 5,
+      "symbol": "XAUUSD",
+      "decision_at": "2026-11-25 06:30",
+      "sha256": "734fbb35f45493cac3181243e7e95489d55ef2b34ab4b0a6c5398735a9674926",
+      "newest_bar_in_prompt": "2026-11-25 05:30"
+    },
+    "03-XAUUSD-0730.txt": {
+      "row": 8,
+      "symbol": "XAUUSD",
+      "decision_at": "2026-11-25 07:30",
+      "sha256": "ffd8e56e52ad6fa2d149ed02ce9d1e80498c446299bd206977a75f8593c0333d",
+      "newest_bar_in_prompt": "2026-11-25 06:30"
+    },
+    "04-XAUUSD-0830.txt": {
+      "row": 11,
+      "symbol": "XAUUSD",
+      "decision_at": "2026-11-25 08:30",
+      "sha256": "ce2b9cbd6c8cd47164720459296eac26974b04ff041a635dfd5d9cab540f46f2",
+      "newest_bar_in_prompt": "2026-11-25 07:30"
+    },
+    "05-XAUUSD-0930.txt": {
+      "row": 14,
+      "symbol": "XAUUSD",
+      "decision_at": "2026-11-25 09:30",
+      "sha256": "1d31489229db0c2c6a6e0e95b6ce1aec612b852f9066ddcbd0fca06e15107af3",
+      "newest_bar_in_prompt": "2026-11-25 08:30"
+    },
+    "06-XAUUSD-1030.txt": {
+      "row": 17,
+      "symbol": "XAUUSD",
+      "decision_at": "2026-11-25 10:30",
+      "sha256": "234963259b173056d1834720942878f75891145a14c46a048eee6e56d76b5ff8",
+      "newest_bar_in_prompt": "2026-11-25 09:30"
+    },
+    "07-XAUUSD-1130.txt": {
+      "row": 20,
+      "symbol": "XAUUSD",
+      "decision_at": "2026-11-25 11:30",
+      "sha256": "dbbaa6408fc54729719efe7cb9f39abb5e1b55bca4c05beb911a3636a7fce6f7",
+      "newest_bar_in_prompt": "2026-11-25 10:30"
+    },
+    "08-XAUUSD-1230.txt": {
+      "row": 23,
+      "symbol": "XAUUSD",
+      "decision_at": "2026-11-25 12:30",
+      "sha256": "7d8fdbe62eac7a8e9c5ae746bda5f36cd0deaf13103a710ef793009da1a31790",
+      "newest_bar_in_prompt": "2026-11-25 11:30"
+    },
+    "09-XAUUSD-1330.txt": {
+      "row": 26,
+      "symbol": "XAUUSD",
+      "decision_at": "2026-11-25 13:30",
+      "sha256": "dbf9c021363d141bc6d450f776529f84c113f837720c9b036530caeb937db204",
+      "newest_bar_in_prompt": "2026-11-25 12:30"
+    },
+    "10-XAUUSD-1430.txt": {
+      "row": 29,
+      "symbol": "XAUUSD",
+      "decision_at": "2026-11-25 14:30",
+      "sha256": "4e6b1bb3b12f66aeb01cd7aac0e27075db5e2b7a6a6f4a7330d7e2fe1654aa21",
+      "newest_bar_in_prompt": "2026-11-25 13:30"
+    },
+    "11-XAUUSD-1530.txt": {
+      "row": 32,
+      "symbol": "XAUUSD",
+      "decision_at": "2026-11-25 15:30",
+      "sha256": "dcdecb4747e79c0f6a45974fded8e05fe719e647327778c8d33dbe99936ab116",
+      "newest_bar_in_prompt": "2026-11-25 14:30"
+    },
+    "12-XAUUSD-1630.txt": {
+      "row": 35,
+      "symbol": "XAUUSD",
+      "decision_at": "2026-11-25 16:30",
+      "sha256": "410d2af65acacfba7664db09bc5fd81cc25ebad65d151ee6abc0b18062033a4c",
+      "newest_bar_in_prompt": "2026-11-25 15:30"
+    },
+    "13-XAUUSD-1730.txt": {
+      "row": 38,
+      "symbol": "XAUUSD",
+      "decision_at": "2026-11-25 17:30",
+      "sha256": "419ccb74a2b0d7377e79524c1bfe049f16951657fc35e91e28003db6ebfbb1fe",
+      "newest_bar_in_prompt": "2026-11-25 16:30"
+    },
+    "14-XAUUSD-1830.txt": {
+      "row": 41,
+      "symbol": "XAUUSD",
+      "decision_at": "2026-11-25 18:30",
+      "sha256": "862e52b65ce74b56ba34d066d67dd471a270c42f7c6a43fbb1ac027c3e7ee28f",
+      "newest_bar_in_prompt": "2026-11-25 17:30"
+    },
+    "15-XAUUSD-1930.txt": {
+      "row": 44,
+      "symbol": "XAUUSD",
+      "decision_at": "2026-11-25 19:30",
+      "sha256": "6a0720e5ea1f2cabc63aa68f8a48245bad90c2d1e805c0f9474ef07b676414c9",
+      "newest_bar_in_prompt": "2026-11-25 18:30"
+    },
+    "16-XAUUSD-2030.txt": {
+      "row": 47,
+      "symbol": "XAUUSD",
+      "decision_at": "2026-11-25 20:30",
+      "sha256": "74f8fd6e6516106caf19da3471e2660994db62d870742ced2930c945d5f2573e",
+      "newest_bar_in_prompt": "2026-11-25 19:30"
+    },
+    "17-XAUUSD-2130.txt": {
+      "row": 50,
+      "symbol": "XAUUSD",
+      "decision_at": "2026-11-25 21:30",
+      "sha256": "e9756d942b6559b6b2efe38e6aa08a013d8639bdb1609635dfdf00bb34b3bcc1",
+      "newest_bar_in_prompt": "2026-11-25 20:30"
+    },
+    "18-XAUUSD-2230.txt": {
+      "row": 53,
+      "symbol": "XAUUSD",
+      "decision_at": "2026-11-25 22:30",
+      "sha256": "4737078f233f791210edc222c1527728d6254b3d33a775e9a2bcf6cea359e4c2",
+      "newest_bar_in_prompt": "2026-11-25 21:30"
+    },
+    "19-XAUUSD-2330.txt": {
+      "row": 56,
+      "symbol": "XAUUSD",
+      "decision_at": "2026-11-25 23:30",
+      "sha256": "e9cecf078bc0dbaeeff7700ad7f7dbb4aae90876db6ab15aa1c76a27d8289992",
+      "newest_bar_in_prompt": "2026-11-25 22:30"
+    }
+  }
+}

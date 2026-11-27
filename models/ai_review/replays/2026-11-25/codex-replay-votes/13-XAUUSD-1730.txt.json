@@ -1,0 +1,5 @@
+{
+  "source": "codex",
+  "prompt_sha256": "419ccb74a2b0d7377e79524c1bfe049f16951657fc35e91e28003db6ebfbb1fe",
+  "reply": "{\n  \"symbol\": \"XAUUSD\",\n  \"decision_at\": \"2026-11-25 17:30\",\n  \"decision\": \"WAIT\",\n  \"confidence\": \"low\",\n  \"reasons\": [\n    \"Across 6,718 selected calls, the model was 50.1% right and averaged \u22123.2 bps after costs.\",\n    \"The 53.3% up probability and 77 bps forecast range give no clear basis to expect a gain above the 3.0 bps cost.\",\n    \"RSI at 24.5 suggests a rebound is possible, but the last bar fell 1.17% and closed near the session low.\"\n  ],\n  \"risks\": [\n    \"Continued selling or a rebound smaller than the 3.0 bps round-trip cost would leave the buy at a net loss.\"\n  ],\n  \"checked\": []\n}"
+}

@@ -9,7 +9,8 @@ export function useAlertWatcher(market: Market, symbol: string, prediction: Pred
   const { alerts, markFired } = usePreferences();
 
   useEffect(() => {
-    if (!enabled) return;
+    // Only a model call fires an alert: never a WAIT, nor the uncalibrated indicator readings shown without one
+    if (!enabled || prediction.state !== 'call') return;
     const key = `${prediction.candle.time}-${minutes}-${prediction.direction}`;
     alerts.
     filter((a) => a.market === market && a.symbol === symbol).

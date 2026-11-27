@@ -1,0 +1,53 @@
+1h: serving model lgbm_forex_1h_20261124_211957; params {'objective': 'binary', 'learning_rate': 0.037, 'num_leaves': 15, 'min_data_in_leaf': 233, 'feature_fraction': 0.7554, 'bagging_fraction': 0.8, 'bagging_freq': 1, 'lambda_l2': 5.0, 'verbose': -1}
+audit {'interval': '1h', 'raw_rows': 297064, 'now_utc': '2026-11-24T15:51:21+00:00', 'legacy_rows': 246608, 'legacy_labels_across_gap': 35, 'legacy_labels_from_unfinished_candle': 3, 'flat_next_close_rows': 1378, 'flat_share_pct': 0.489, 'eligible_rows': 246570}
+  1h block  0 2020-01-02..2020-03-31: train 141,744 test  3,656 (7.1s)
+  1h block  1 2020-04-01..2020-06-30: train 145,400 test  3,863 (5.9s)
+  1h block  2 2020-07-01..2020-09-30: train 149,263 test  3,946 (5.3s)
+  1h block  3 2020-10-01..2020-12-31: train 153,209 test  3,761 (5.1s)
+  1h block  4 2021-01-04..2021-03-31: train 156,970 test  3,615 (5.3s)
+  1h block  5 2021-04-01..2021-06-30: train 160,585 test  3,852 (6.2s)
+  1h block  6 2021-07-01..2021-09-30: train 164,443 test  3,929 (21.1s)
+  1h block  7 2021-10-01..2021-12-31: train 168,373 test  3,802 (14.1s)
+  1h block  8 2022-01-03..2022-03-31: train 172,175 test  3,673 (15.9s)
+  1h block  9 2022-04-01..2022-06-30: train 175,848 test  3,868 (11.7s)
+  1h block 10 2022-07-01..2022-09-30: train 179,716 test  3,953 (10.0s)
+  1h block 11 2022-10-03..2022-12-30: train 183,669 test  3,735 (12.0s)
+  1h block 12 2023-01-02..2023-03-31: train 187,404 test  3,709 (14.5s)
+  1h block 13 2023-04-03..2023-06-30: train 191,113 test  3,864 (6.8s)
+  1h block 14 2023-07-03..2023-09-29: train 194,977 test  3,877 (5.5s)
+  1h block 15 2023-10-02..2023-12-29: train 198,854 test  3,706 (3.8s)
+  1h block 16 2024-01-02..2024-03-29: train 202,560 test  3,649 (5.3s)
+  1h block 17 2024-04-01..2024-06-28: train 206,209 test  3,882 (12.9s)
+  1h block 18 2024-07-01..2024-09-30: train 210,091 test  3,912 (8.9s)
+  1h block 19 2024-10-01..2024-12-31: train 214,003 test  3,761 (7.7s)
+  1h block 20 2025-01-02..2025-03-31: train 217,764 test  3,614 (13.2s)
+  1h block 21 2025-04-01..2025-06-30: train 221,381 test  3,866 (16.6s)
+  1h block 22 2025-07-01..2025-09-30: train 225,247 test  3,902 (13.8s)
+  1h block 23 2025-10-01..2025-12-31: train 229,155 test  3,753 (9.2s)
+  1h block 24 2026-01-02..2026-03-31: train 232,908 test  3,621 (13.2s)
+  1h block 25 2026-04-01..2026-06-30: train 236,530 test  3,868 (18.8s)
+  1h block 26 2026-07-01..2026-09-30: train 240,398 test  3,941 (19.2s)
+  1h block 27 2026-10-01..2026-11-24: train 244,339 test  2,266 (22.8s)
+
+== 1h n=104,844 days=1792 up=50.05% blocks=28
+  model_raw                      brier 0.25016 logloss 0.69347 ece 1.79 acc 51.059 bal 51.061 precUP 51.152 precDN 50.972 cov 100.0
+  inverted_raw_diagnostic        brier 0.25246 logloss 0.69812 ece 3.90 acc 48.941 bal 48.939 precUP 49.028 precDN 48.848 cov 100.0
+  constant_50                    brier 0.25000 logloss 0.69315 ece 0.05 acc 0.0 bal nan precUP None precDN None cov 0.0
+  pair_base_rate_prior           brier 0.24999 logloss 0.69313 ece 0.06 acc 50.134 bal 50.119 precUP 50.139 precDN 50.125 cov 100.0
+  sign_conditional_rate_prior    brier 0.25000 logloss 0.69315 ece 0.91 acc 50.823 bal 50.824 precUP 50.887 precDN 50.761 cov 99.99
+  momentum_sign_ret1             acc 49.165 bal 49.165 precUP 49.219 precDN 49.11 cov 99.59
+  mean_reversion_sign_ret1       acc 50.835 bal 50.835 precUP 50.89 precDN 50.781 cov 99.59
+  ci95 {'accuracy_minus_50pct': [0.007847, 0.014681], 'brier_gain_vs_base_rate': [-0.000369, 0.000127], 'brier_gain_vs_constant_50': [-0.000363, 0.00014]}
+  calibrated rows n=101188: raw brier 0.25019 cal 0.24983 base 0.24999; ece raw 1.812 cal 0.401; ci [0.000105, 0.000237]
+  EURUSD: acc 51.371 brier 0.24994 base 0.25000 ci_acc [0.00885, 0.019014]
+  GBPUSD: acc 50.839 brier 0.25031 base 0.25001 ci_acc [0.003621, 0.013522]
+  XAUUSD: acc 50.966 brier 0.25022 base 0.24998 ci_acc [0.004798, 0.015053]
+  2020: n 15226 acc 52.135 ci_acc [0.012402, 0.028923] brier_gain_base [-5.6e-05, 0.0012]
+  2021: n 15198 acc 51.902 ci_acc [0.008892, 0.027998] brier_gain_base [-3.8e-05, 0.001333]
+  2022: n 15229 acc 50.903 ci_acc [0.001987, 0.018276] brier_gain_base [-0.000984, 0.000295]
+  2023: n 15156 acc 50.62 ci_acc [-0.002528, 0.017953] brier_gain_base [-0.001031, 0.000238]
+  2024: n 15204 acc 50.224 ci_acc [-0.004722, 0.010053] brier_gain_base [-0.001209, -0.000233]
+  2025: n 15135 acc 50.532 ci_acc [-0.002329, 0.013453] brier_gain_base [-0.001238, -0.000161]
+  2026: n 13696 acc 51.095 ci_acc [0.001891, 0.021272] brier_gain_base [-0.000602, 0.000507]
+  WAIT: NO EDGE: WAIT on every forecast | test: {'signals': 0, 'coverage_pct': 0.0}
+  raw 0.55 rule on test: {'margin': 0.05, 'signals': 6163, 'coverage_pct': 11.94, 'accuracy_pct': 52.685, 'accuracy_ci95_daily': [0.527059, 0.557194], 'gross_mean_bps': 0.555, 'net_mean_bps': -2.098, 'stress_mean_bps': -4.75, 'net_ci95_daily_bps': [-2.100567, -0.933407]}

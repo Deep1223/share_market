@@ -1,24 +1,20 @@
-"""For the website's home page: whether every model is doing its job on schedule, Trikal's strongest calls,
-the scorecard and the latest news on tracked stocks.
+"""For the website's home page: whether every part is doing its job on schedule, the Final Prediction's strongest
+calls and the scorecard.
 
-Each model gets a state: ok (did its job on schedule), waiting (its next run isn't due yet), late (overdue:
-usually the server or learner isn't running), down (something it needs is off, e.g. Ollama) or off (never ran).
+Each part gets a state: ok (did its job on schedule), waiting (its next run isn't due yet, or it waits for you),
+late (overdue: usually the server isn't running) or off (skipped today, or switched off). A pair's day is final at
+09:45 IST on the next weekday, and every model calls on the last final day.
 """
-import json
-from datetime import datetime, timezone
+from datetime import datetime, time
 
-import requests
-
-from . import narad, trikal
-from .chanakya import CLOSE, FROM_HOUR
-from .chitragupta import FINAL_AT, INDEX, IST, closes
-from .config import OLLAMA_URL, SYMBOLS
+from . import ai_analyst, broker, final_prediction, paper
+from .config import TICKERS
+from .days import CALLS_UNTIL, FINAL_AT, FREEZE_AT, IST, called_day, final_day
 from .db import connect as connect_app
-from .knowledge_db import connect as connect_knowledge, get_meta
 from .memory_db import connect as connect_memory
+from .scorekeeper import closes
 
-PULL_LATE = 40   # minutes without a news pull before Narad counts as late (it pulls every 15)
-LEARN_LATE = 30  # minutes without the learner reporting before Drona counts as late
+GRACE = time(10, 15)  # IST: a model that hasn't called the day by then is late (calls start at FINAL_AT)
 
 
 def _utc(sqlite_time: str | None) -> str | None:
@@ -26,95 +22,126 @@ def _utc(sqlite_time: str | None) -> str | None:
     return sqlite_time.replace(" ", "T") + "Z" if sqlite_time else None
 
 
-def _minutes_ago(sqlite_time: str | None) -> float | None:
-    if not sqlite_time:
-        return None
-    then = datetime.strptime(sqlite_time, "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
-    return (datetime.now(timezone.utc) - then).total_seconds() / 60
-
-
-def _ollama_up() -> bool:
-    try:
-        return requests.get(f"{OLLAMA_URL}/api/tags", timeout=2).ok
-    except requests.RequestException:
-        return False
-
-
-def models(mem, kb, app) -> list[dict]:
+def models(mem, app) -> list[dict]:
     now = datetime.now(IST)
-    today = now.date().isoformat()
-    days = sorted(closes(app).get(INDEX, {}))
-    final = [d for d in days if d < today or (d == today and now.hour >= FINAL_AT)]
-    last_final = final[-1] if final else None  # Sanjay calls after this session's close
-    before_today = [d for d in days if d < today]
-    last_before = before_today[-1] if before_today else None  # Chanakya and Trikal call on the session after it
-    # Chanakya and Trikal call only between 06:00 and the 15:30 close; outside that a missing call isn't late yet
-    morning_due = now.weekday() < 5 and (FROM_HOUR, 30) <= (now.hour, now.minute) < CLOSE
+    ref = next(iter(TICKERS))
+    final = [d for d in sorted(closes(app).get(ref, {})) if final_day(d, now)]
+    last_final = final[-1] if final else None  # every model calls on the day after it
+    morning_due = now.weekday() < 5 and GRACE <= now.time() < CALLS_UNTIL
     one = lambda sql, *args: mem.execute(sql, args).fetchone()[0]
-
-    stocks = ",".join(f"'{s}'" for s in SYMBOLS)  # the rupee pairs keep their own calendar (chanakya.calendars)
+    marks = ",".join("?" * len(TICKERS))
+    later = f" · next call on weekdays from {FINAL_AT:%H:%M} IST"
 
     def signal_model(key: str) -> tuple[str | None, str | None]:
-        return mem.execute(f"SELECT as_of, MAX(created_at) FROM signals WHERE model = ? AND symbol IN ({stocks}) AND "
-                           f"as_of = (SELECT MAX(as_of) FROM signals WHERE model = ? AND symbol IN ({stocks}))",
-                           (key, key)).fetchone()
+        return mem.execute(f"SELECT as_of, MAX(created_at) FROM signals WHERE model = ? AND symbol IN ({marks}) AND "
+                           f"as_of = (SELECT MAX(as_of) FROM signals WHERE model = ? AND symbol IN ({marks}))",
+                           (key, *TICKERS, key, *TICKERS)).fetchone()
+
+    def called(as_of: str | None) -> str:
+        return f"Call for {called_day(as_of)}" if as_of else "No call yet"
 
     out = []
-
-    pulled = one("SELECT MAX(fetched_at) FROM news")
-    read_24h = one("SELECT COUNT(*) FROM news_notes WHERE created_at >= datetime('now', '-1 day')")
-    unread = one("SELECT COUNT(*) FROM news WHERE status = 'new' AND priority > 0")
-    ollama = bool(narad.READERS) or _ollama_up()  # with cloud keys, Ollama is only the backup
-    ago = _minutes_ago(pulled)
-    out.append({"key": "narad", "name": "Narad", "role": "News reader", "last": _utc(pulled),
-                "state": "off" if ago is None else "down" if not ollama else "ok" if ago <= PULL_LATE else "late",
-                "detail": (f"{read_24h:,} read in 24 h, {unread:,} waiting" if ollama
-                           else "Ollama isn't running, so news is collected but not read")})
-
-    learner = json.loads(get_meta(kb, "learner") or "null")
-    pending = one("SELECT COUNT(*) FROM help_requests WHERE status = 'pending'")
-    learned_at = learner and datetime.fromisoformat(learner["at"]).replace(tzinfo=IST).astimezone(timezone.utc)
-    learn_ago = learned_at and (datetime.now(timezone.utc) - learned_at).total_seconds() / 60
-    out.append({"key": "drona", "name": "Drona", "role": "Teacher and helper",
-                "last": learned_at.strftime("%Y-%m-%dT%H:%M:%SZ") if learned_at else None,
-                "state": "off" if learner is None else "ok" if learn_ago <= LEARN_LATE else "late",
-                "detail": f"{learner['state'] if learner else 'Never ran'} · {pending} help {'request' if pending == 1 else 'requests'} waiting"})
-
-    as_of, made = signal_model("sanjay")
-    out.append({"key": "sanjay", "name": "Sanjay", "role": "Chart", "last": _utc(made),
-                "state": "off" if as_of is None else "ok" if as_of == last_final else "late",
-                "detail": f"Call for the session after {as_of}" if as_of else "No call yet: it calls after each 4 PM close"})
-
-    for key, name, role in (("chanakya", "Chanakya", "World markets"), ("trikal", "Trikal", "Main prediction")):
+    for key, name, role in (("chart", "Chart Model", "Candles and indicators"),
+                            ("pairs", "Pair Moves Model", "The three pairs' moves")):
         as_of, made = signal_model(key)
-        state = ("ok" if as_of is not None and as_of == last_before else "late" if morning_due
-                 else "waiting" if as_of is None or as_of < (last_before or "") else "ok")
+        state = ("ok" if as_of is not None and as_of == last_final else "late" if morning_due else "waiting")
         out.append({"key": key, "name": name, "role": role, "last": _utc(made), "state": state,
-                    "detail": (f"Call for the session after {as_of}" if as_of else "No call yet")
-                    + ("" if morning_due else " · next call from 06:00 IST on weekdays")})
+                    "detail": called(as_of) + ("" if morning_due or state == "ok" else later)})
 
-    scored = one("SELECT MAX(scored_at) FROM scores")
-    overdue = one(f"SELECT COUNT(*) FROM signals g WHERE g.as_of < ? AND g.symbol IN ({stocks}) AND NOT EXISTS "
+    as_of, made = signal_model(ai_analyst.MODEL)
+    s = ai_analyst.status(mem, now, app)
+    if as_of is not None and as_of == last_final:
+        state, detail = "ok", f"{called(as_of)}, from {s['answered']} pasted answer{'s' if s['answered'] != 1 else ''}"
+    elif s["ready"] and s["accepting"]:
+        until = datetime.fromisoformat(s["deadline"]).strftime("%H:%M")
+        state, detail = "waiting", f"Prompt ready: paste an AI answer by {until} IST"
+    elif s["ready"]:
+        state, detail = "off", (f"No answer pasted for {called_day(s['as_of'])}: the Final Prediction used the two "
+                                "models' average")
+    else:
+        state, detail = "waiting", f"The prompt is ready on weekdays from {FINAL_AT:%H:%M} IST"
+    out.append({"key": "ai", "name": "AI Analyst", "role": "Your pasted AI answers", "last": _utc(made),
+                "state": state, "detail": detail})
+
+    as_of, made = signal_model(final_prediction.MODEL)
+    state = ("ok" if as_of is not None and as_of == last_final else "late" if morning_due else "waiting")
+    out.append({"key": "final", "name": "Final Prediction", "role": "The call to trade", "last": _utc(made),
+                "state": state, "detail": called(as_of) + ("" if morning_due or state == "ok" else later)})
+
+    scored = one(f"SELECT MAX(scored_at) FROM scores WHERE symbol IN ({marks})", *TICKERS)
+    overdue = one(f"SELECT COUNT(*) FROM signals g WHERE g.as_of < ? AND g.symbol IN ({marks}) "
+                  "AND instr(g.model, '@') = 0 AND NOT EXISTS "
                   "(SELECT 1 FROM scores s WHERE s.model = g.model AND s.ref = 'signal:' || g.as_of "
-                  "AND s.symbol = g.symbol)", last_final or "")
-    total = one("SELECT COUNT(*) FROM scores")
-    out.append({"key": "chitragupta", "name": "Chitragupta", "role": "Judge", "last": _utc(scored),
+                  "AND s.symbol = g.symbol)", last_final or "", *TICKERS)
+    total = one(f"SELECT COUNT(*) FROM scores WHERE symbol IN ({marks})", *TICKERS)
+    out.append({"key": "scorekeeper", "name": "Scorekeeper", "role": "Scores every call", "last": _utc(scored),
                 "state": "late" if overdue else "ok" if total else "waiting",
                 "detail": f"{total:,} calls scored" + (f", {overdue} overdue" if overdue else "")
-                          + ("" if total else " · scores come after each 4 PM close")})
+                          + ("" if total else f" · scores come each weekday from {FINAL_AT:%H:%M} IST")})
+
+    p = paper.settings(app)
+    open_n = app.execute("SELECT COUNT(*) FROM paper_trades WHERE closed_at IS NULL").fetchone()[0]
+    last_trade = app.execute("SELECT MAX(COALESCE(closed_at, opened_at)) FROM paper_trades").fetchone()[0]
+    stopped = app.execute("SELECT stopped FROM paper_days WHERE day = ?", (now.date().isoformat(),)).fetchone()
+    if p["kill"]:
+        state, detail = "off", "Kill switch on: no new trade"
+    elif stopped and stopped[0]:
+        state, detail = "off", f"Stopped for today: {stopped[0]}"
+    else:
+        state = "ok"
+        detail = f"Auto {'on' if p['auto'] else 'off'} · {open_n} open position{'s' if open_n != 1 else ''}"
+    out.append({"key": "paper", "name": "Paper Trading", "role": "Dummy money", "last": last_trade, "state": state,
+                "detail": detail})
     return out
 
 
-def view() -> dict:
-    mem, kb, app = connect_memory(), connect_knowledge(), connect_app()
+def desk() -> dict:
+    """For the top bar and the dashboard: the paper account, the broker connection, today's AI prompt, the
+    exchanges' hours and today's schedule."""
+    now = datetime.now(IST)
+    today = now.date().isoformat()
+    app, mem = connect_app(), connect_memory()
     try:
-        health = models(mem, kb, app)
+        s = paper.settings(app)
+        a = paper.account(app, s)
+        start = app.execute("SELECT start_equity FROM paper_days WHERE day = ?", (today,)).fetchone()
+        open_n = app.execute("SELECT COUNT(*) FROM paper_trades WHERE closed_at IS NULL").fetchone()[0]
+        ai = ai_analyst.status(mem, now, app)
+        trusted = paper.trust_passed(app)
+        made = mem.execute("SELECT COUNT(*) FROM signals WHERE model = ? AND as_of = ?",
+                           (final_prediction.MODEL, ai["as_of"] or "")).fetchone()[0] if ai["as_of"] else 0
+    finally:
+        app.close()
+        mem.close()
+    weekday = now.weekday() < 5
+    for_today = bool(ai["as_of"]) and called_day(ai["as_of"]) == today
+    t = now.time()
+
+    def step(at, label: str, done: bool) -> dict:
+        return {"at": f"{at:%H:%M}", "label": label, "done": done, "due": weekday and not done and t >= at}
+
+    schedule = [
+        step(FINAL_AT, "Models call the day; the AI prompt is ready", for_today and ai["ready"]),
+        step(FREEZE_AT, "Paste AI answers before this", for_today and ai["answered"] > 0),
+        step(FREEZE_AT, "Final Prediction fixed; auto mode trades", for_today and made > 0 and t >= FREEZE_AT),
+        step(CALLS_UNTIL, "No new calls after this", t >= CALLS_UNTIL),
+    ] if weekday else []
+    return {"now": now.isoformat(timespec="seconds"), "weekday": weekday,
+            "paper": {"equity": a["equity"], "today": a["equity"] - (start[0] if start else a["equity"]),
+                      "open": open_n, "auto": s["auto"], "kill": s["kill"], "start": s["start_balance"]},
+            "trust_passed": trusted, "broker": broker.brief(), "ai": {**ai, "for_today": for_today},
+            "markets": {"NSE": paper.is_open("NSE", now), "MCX": paper.is_open("MCX", now)},
+            "schedule": schedule}
+
+
+def view() -> dict:
+    mem, app = connect_memory(), connect_app()
+    try:
+        health = models(mem, app)
     finally:
         mem.close()
-        kb.close()
         app.close()
-    calls = trikal.view()
+    calls = final_prediction.view()
     strongest = sorted(calls["calls"], key=lambda c: -abs(c["prob_up"] - 0.5))[:5]
-    return {"models": health, "as_of": calls["as_of"], "made_at": calls["made_at"], "strongest": strongest,
-            "scorecard": calls["scorecard"], "pipeline": calls["pipeline"],
-            "headlines": narad.feed("tracked", limit=6)["notes"]}
+    return {"models": health, "as_of": calls["as_of"], "day": calls["day"], "made_at": calls["made_at"],
+            "strongest": strongest, "scorecard": calls["scorecard"]}

@@ -1,0 +1,1 @@
+import{g as e,s as t}from"./index-DACjBHsh.js";const r=o=>e("/overview",o),a=(o,s)=>e(`/chart-model?market=${o}`,s),n=o=>e("/pair-model",o),h=o=>e("/scores",o),i=o=>e("/monitor",o),m=()=>t("POST","/monitor/check");export{r as a,n as b,a as c,h as d,i as f,m};

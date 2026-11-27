@@ -41,18 +41,18 @@ def build(candles: pd.DataFrame, interval: str) -> pd.DataFrame:
     df["lower_wick"] = (df[["open", "close"]].min(axis=1) - df["low"]) / c
     df["volatility_12"] = df["ret_1"].rolling(12).std()
     df["minute_of_day"] = ist.dt.hour * 60 + ist.dt.minute
-    df["dow"] = ist.dt.dayofweek
+    df["dow"] = ist.dt.day_of_week
 
     next_close = c.shift(-1)
     # Daily bars: the next candle is always the next session
     same_day = next_close.notna() if interval == "1d" else ist.dt.date == ist.shift(-1).dt.date
     # An unchanged next close has no direction: left unlabelled, it is neither trained on nor scored. Counted
-    # as "down" it handed out free points, most of all on the rupee pairs' flat night hours (8% of 15m bars).
+    # as "down" it handed out free points, most of all on the pairs' flat night hours.
     direction = np.where(next_close > c, 1.0, np.where(next_close < c, 0.0, np.nan))
     df["label"] = np.where(same_day & next_close.notna(), direction, np.nan)
     df["next_ret"] = np.where(same_day, next_close / c - 1, np.nan)
     df["date"] = ist.dt.date
 
-    # Index has no volume -> vol_ratio is meaningless there.
+    # EURUSD and GBPUSD have no volume -> vol_ratio is meaningless there.
     df["vol_ratio"] = df["vol_ratio"].replace([np.inf, -np.inf], np.nan)
     return df

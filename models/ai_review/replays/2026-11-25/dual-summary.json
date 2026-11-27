@@ -1,0 +1,21 @@
+{
+  "date": "2026-11-25",
+  "model_id": "f5bf595101a9d4c8ba532ec1",
+  "eligible": 57,
+  "selected": 19,
+  "claude_votes": 19,
+  "codex_votes": 19,
+  "trades": {
+    "model": 19,
+    "claude": 0,
+    "codex": 0,
+    "both": 0
+  },
+  "end_inr": {
+    "model": 951.89,
+    "claude": 1000.0,
+    "codex": 1000.0,
+    "both": 1000.0
+  },
+  "evaluation": "Retrospective reviews. Missing votes skip the trade. Bid closes and estimated trading costs. AI fees excluded."
+}
