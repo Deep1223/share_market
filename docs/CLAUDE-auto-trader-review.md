@@ -32,6 +32,14 @@ Some files may still be in progress. Do not replace them with mocks to make a te
 
 ## Validation and deliverable
 
-Use isolated temporary data/model directories and fake providers for deterministic tests. Do not reset or trade the user's existing account. This project uses unittest: run `.venv\Scripts\python.exe -m unittest tests.test_auto_trader tests.test_auto_context tests.test_auto_market tests.test_auto_model -v` and TypeScript checking with `node_modules\.bin\tsc.cmd -b` from `web`. Record exact commands/results and separate verified bugs from suspected issues. Rank findings by severity with file/line and a minimal reproduction. Suggest concrete fixes, without making unsupported trading-performance claims.
+Use isolated temporary data/model directories and fake providers for deterministic tests. Do not reset or trade the user's existing account. This project uses unittest: run `.venv\Scripts\python.exe -m unittest tests.test_auto_hardening tests.test_auto_trader tests.test_auto_context tests.test_auto_market tests.test_auto_model tests.test_auto_trader_api -v` and TypeScript checking with `node_modules\.bin\tsc.cmd --noEmit -p tsconfig.json` from `web`. Record exact commands/results and separate verified bugs from suspected issues. Rank findings by severity with file/line and a minimal reproduction. Suggest concrete fixes, without making unsupported trading-performance claims.
 
 If you need authentication, ask me to log in locally; never request that I paste secrets into chat.
+
+## Added review scope: eight hardening items, 28 November 2026
+
+Read `docs/AUTO-TRADER-STATUS.md` and `docs/auto-hardening-validation.json` first. Inspect the new `auto_rules`, `auto_execution`, `auto_data_quality`, `auto_actions`, `auto_calendar`, `auto_evaluation` modules, backup/restore integration and `web/src/components/AutoChecks.tsx`.
+
+Verify shared completed-candle holding rules, fee-profile snapshots/effective dates, whole-lot partial fills, repeated-depth protection, calendar as-of revisions, no future bar-volume liquidity, model/quote scanner cursors, expired-contract/history limitations, and copied leases being cleared in an isolated restore. Multi-date totals are independent experiments, not one compounded portfolio; swing dates can overlap. Previously inspected dates must be labelled. Check that unverified tariffs, adjustments, segment calendars and derivative quantity units remain visibly unverified.
+
+The final local baseline is 136 focused tests plus 16 existing MCX tests, TypeScript/build success and desktop/mobile UI checks. Actual cached three-date tests produced zero trades; do not treat zero loss or completion as evidence of a trading edge. Existing MCX research/depth code belongs to the other workstream; do not overwrite it.

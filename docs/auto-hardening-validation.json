@@ -1,0 +1,46 @@
+{
+  "date_ist": "2026-11-28",
+  "mode": "paper_only",
+  "tests": {
+    "core_and_hardening": 136,
+    "existing_mcx": 16,
+    "total_passed": 152,
+    "typescript": "passed",
+    "production_build": "passed"
+  },
+  "public_source_checks": {
+    "nse_company_calendar": "available",
+    "rbi_2026_27_schedule": "available_static_schedule",
+    "bls_calendar": "available",
+    "upcoming_event_records": 29,
+    "nse_corporate_action_records_for_november": 180,
+    "complete_global_coverage": false
+  },
+  "actual_backup": {
+    "archive": "backups/auto-trader/auto-trader-20261128T154633774730Z.zip",
+    "bytes": 14014277,
+    "snapshot_sha256": "827d02e1fc76385b38290fd90d5540a007bd8afd87c2160f481cb7713ab444de",
+    "integrity_hashes_and_row_counts": "passed",
+    "isolated_restore": "passed",
+    "restored_session_state": "stopped",
+    "live_database_restored": false
+  },
+  "running_application": {
+    "url": "http://127.0.0.1:8000/auto-trade",
+    "new_routes_present": true,
+    "eligible_nse_cash_equities": 2427,
+    "session_state_at_check": "stopped",
+    "open_positions_at_check": 0,
+    "real_orders_enabled": false,
+    "kotak_plan": "unconfirmed"
+  },
+  "cached_multi_date_report": "docs/auto-hardening-cached-dates.json",
+  "ui_report": "docs/auto-hardening-ui-validation.json",
+  "remaining_evidence": [
+    "Confirm the user's actual brokerage tariff against a contract note.",
+    "Run an open-market forward paper session on the user's feed.",
+    "Obtain verified derivative depth quantity units and missing segment/year calendars before enabling those paper entries.",
+    "Adjusted histories, delisted shares and complete expired-contract histories remain provider coverage limits.",
+    "No profitable strategy or target trading accuracy has been demonstrated."
+  ]
+}

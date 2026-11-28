@@ -20,6 +20,10 @@
       "text": "Understand the checks\n\nCoverage, costs and planned events can change the result. These settings never enable real-money "
     },
     {
+      "customChargesFields": 12,
+      "overflow": false
+    },
+    {
       "tab": "Event calendar",
       "width": 1440,
       "open": true,
@@ -44,6 +48,10 @@
       "open": true,
       "overflow": false,
       "text": "Understand the checks\n\nCoverage, costs and planned events can change the result. These settings never enable real-money "
+    },
+    {
+      "customChargesFields": 12,
+      "overflow": false
     },
     {
       "tab": "Event calendar",

@@ -1,0 +1,167 @@
+{
+  "kind": "read-only cached-history smoke test",
+  "symbols": [
+    "AXISBANK-EQ",
+    "APOLLOHOSP-EQ",
+    "BEL-EQ"
+  ],
+  "quality": {
+    "nse_cm|5900": {
+      "state": "limited",
+      "rows": 1510,
+      "invalid": 0,
+      "duplicates": 0,
+      "gaps": [
+        {
+          "after_ms": 1793958000000,
+          "before_ms": 1793958900000,
+          "missing": 3
+        },
+        {
+          "after_ms": 1795167600000,
+          "before_ms": 1795168500000,
+          "missing": 3
+        }
+      ],
+      "discontinuities": [],
+      "warnings": [
+        "Missing history: windows crossing detected gaps or missing sessions are excluded.",
+        "Corporate-action adjustment status is unverified.",
+        "Current catalogue; delisted shares and historical contract availability are not complete."
+      ],
+      "adjustments_verified": false,
+      "missing_sessions": [],
+      "point_in_time_universe": false,
+      "coverage_verified": false,
+      "detail": "Validation checks available bars; it cannot establish that an unobserved session had no trades."
+    },
+    "nse_cm|157": {
+      "state": "limited",
+      "rows": 1509,
+      "invalid": 0,
+      "duplicates": 0,
+      "gaps": [
+        {
+          "after_ms": 1793958000000,
+          "before_ms": 1793958900000,
+          "missing": 3
+        },
+        {
+          "after_ms": 1795167600000,
+          "before_ms": 1795168500000,
+          "missing": 3
+        }
+      ],
+      "discontinuities": [],
+      "warnings": [
+        "Missing history: windows crossing detected gaps or missing sessions are excluded.",
+        "Corporate-action adjustment status is unverified.",
+        "Current catalogue; delisted shares and historical contract availability are not complete."
+      ],
+      "adjustments_verified": false,
+      "missing_sessions": [],
+      "point_in_time_universe": false,
+      "coverage_verified": false,
+      "detail": "Validation checks available bars; it cannot establish that an unobserved session had no trades."
+    },
+    "nse_cm|383": {
+      "state": "limited",
+      "rows": 1509,
+      "invalid": 0,
+      "duplicates": 0,
+      "gaps": [
+        {
+          "after_ms": 1793958300000,
+          "before_ms": 1793958900000,
+          "missing": 2
+        },
+        {
+          "after_ms": 1795167600000,
+          "before_ms": 1795168500000,
+          "missing": 3
+        }
+      ],
+      "discontinuities": [],
+      "warnings": [
+        "Missing history: windows crossing detected gaps or missing sessions are excluded.",
+        "Corporate-action adjustment status is unverified.",
+        "Current catalogue; delisted shares and historical contract availability are not complete."
+      ],
+      "adjustments_verified": false,
+      "missing_sessions": [],
+      "point_in_time_universe": false,
+      "coverage_verified": false,
+      "detail": "Validation checks available bars; it cannot establish that an unobserved session had no trades."
+    }
+  },
+  "summary": {
+    "requested_dates": 3,
+    "completed_dates": 3,
+    "blocked_dates": 0,
+    "net_after_estimated_exit_costs": 0.0,
+    "realized": 0.0,
+    "paid_costs": 0.0,
+    "finished_trades": 0,
+    "win_rate": null,
+    "losing_dates": 0,
+    "worst_date_net": 0,
+    "largest_single_test_drawdown": 0.0,
+    "cash_baseline_net": 0,
+    "unclosed_positions": 0
+  },
+  "notes": [
+    "Each date starts with separate virtual capital. Summed P/L is an experiment total, not one continuous portfolio or compounded return.",
+    "For swing tests, entries occur only on the chosen date; exits may use the following five calendar days. Overlapping date tests are correlated.",
+    "Parameters are frozen for this batch. Every fit uses only labels completed before its own test date. Earlier test dates may enter later training windows.",
+    "Historical depth is unavailable; prior completed volume caps fills and adverse slippage is estimated. Label costs remain a 20-bps proxy; replay uses the saved profile.",
+    "Current catalogue selection has survivorship bias; incomplete bars, corporate actions and expired-contract availability limit these results.",
+    "Historical news/Claude are excluded. Reusing inspected dates is not a fresh holdout."
+  ],
+  "dates": [
+    {
+      "date": "2026-11-18",
+      "state": "complete",
+      "model_ready": false,
+      "training_rows": 2202,
+      "coverage": {
+        "symbols": 3,
+        "symbols_on_day": 3,
+        "bars_on_day": 216,
+        "last_event_ms": 1794995100000
+      },
+      "net": 0,
+      "trades": 0,
+      "reason": null
+    },
+    {
+      "date": "2026-11-19",
+      "state": "complete",
+      "model_ready": false,
+      "training_rows": 2367,
+      "coverage": {
+        "symbols": 3,
+        "symbols_on_day": 3,
+        "bars_on_day": 216,
+        "last_event_ms": 1795081500000
+      },
+      "net": 0,
+      "trades": 0,
+      "reason": null
+    },
+    {
+      "date": "2026-11-20",
+      "state": "complete",
+      "model_ready": false,
+      "training_rows": 2532,
+      "coverage": {
+        "symbols": 3,
+        "symbols_on_day": 3,
+        "bars_on_day": 216,
+        "last_event_ms": 1795168800000
+      },
+      "net": 0,
+      "trades": 0,
+      "reason": null
+    }
+  ]
+}
