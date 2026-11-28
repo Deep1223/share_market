@@ -14,7 +14,22 @@ export interface ResearchMetrics {
   net_return_pct: number; max_drawdown_pct: number; double_cost_mean_bps: number | null; win_rate: number | null;
   calibration: { from_pct: number; to_pct: number; n: number; predicted_up_pct: number; actual_up_pct: number; gap_pct: number }[];
 }
+/** Rolling DOWN/NEUTRAL/UP development screen (1h only). Development evidence, never promotion evidence. */
+export interface JointSummary {
+  n: number; days: number; class_counts: Record<'down' | 'neutral' | 'up', number>;
+  accuracy: number; balanced_accuracy: number | null; lean_accuracy: number | null;
+  brier: number; baseline_brier: number; brier_gain_ci: [number, number] | null;
+  coverage: number; trades: number; win_rate: number | null; win_after_cost_pct: number | null;
+  net_mean_bps: number | null; net_daily_mean_ci_bps: [number, number] | null; double_cost_mean_bps: number | null;
+}
+export interface RollingJoint {
+  protocol: string; evidence_type: string; threshold: number; policy: string; state: string;
+  folds: { fold: number; outer_from: string; outer_until: string; training_rows: number; outer_rows: number }[];
+  overall: JointSummary; per_pair: Record<Pair, JointSummary>; per_session?: Record<string, JointSummary>;
+  checks: Record<string, boolean>;
+}
 export interface ResearchReport {
+  rolling_joint?: RollingJoint;
   fingerprint: string; selected: string; model_trained_until: string; calibration_until: string;
   split: Record<string, { from: string; until: string; rows: number; days: number; purged: number }>;
   candidates: { name: string; selection_brier: number; features: string[] }[];

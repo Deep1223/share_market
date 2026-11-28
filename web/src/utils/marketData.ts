@@ -74,8 +74,12 @@ export async function fetchLocalQuotes(signal: AbortSignal): Promise<Record<stri
 }
 
 export interface RemotePrediction {
-  /** call | wait: the model answered. stale | waiting: no call (data behind, or the candle not final yet). */
+  /** call: trade-qualified. wait: model lean only. stale/waiting: no current forecast. */
   state: 'call' | 'wait' | 'stale' | 'waiting';
+  /** The model produced an UP/DOWN estimate for the target candle. */
+  forecastAvailable: boolean;
+  /** The estimate also clears the frozen validation and cost rules. */
+  tradeEligible: boolean;
   reason?: string;
   direction?: Direction;
   /** % for `direction`. */
@@ -116,12 +120,19 @@ signal: AbortSignal)
     throw new Error('Model response has no call state');
   }
   const direction = json.direction === 'up' || json.direction === 'down' ? json.direction : undefined;
-  if (state === 'call' && (direction === undefined || num(json.probability) === undefined)) {
-    throw new Error('Model call must carry { direction, probability }');
+  const probability = num(json.probability);
+  // Infer the two flags for compatibility with a backend that has not restarted yet.
+  const inferredForecast = (state === 'call' || state === 'wait') && direction !== undefined && probability !== undefined;
+  const forecastAvailable = typeof json.forecast_available === 'boolean' ? json.forecast_available : inferredForecast;
+  const tradeEligible = typeof json.trade_eligible === 'boolean' ? json.trade_eligible : state === 'call';
+  if (tradeEligible && !forecastAvailable) throw new Error('Trade-eligible response has no model forecast');
+  if ((forecastAvailable || tradeEligible) && (direction === undefined || probability === undefined)) {
+    throw new Error('Model forecast must carry { direction, probability }');
   }
   return {
-    state, direction, reason: typeof json.reason === 'string' ? json.reason : undefined,
-    probability: num(json.probability), probUp: num(json.prob_up), calibrated: json.calibrated === true,
+    state, forecastAvailable, tradeEligible, direction,
+    reason: typeof json.reason === 'string' ? json.reason : undefined,
+    probability, probUp: num(json.prob_up), calibrated: json.calibrated === true,
     timing: json.timing === 'prospective' || json.timing === 'late' ? json.timing : undefined,
     targetTs: num(json.target_ts), targetEnd: num(json.target_end),
     source: json.source === 'autopilot' ? 'autopilot' : undefined,

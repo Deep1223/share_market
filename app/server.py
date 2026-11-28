@@ -48,11 +48,14 @@ async def lifespan(_app: FastAPI):
     live.start()  # live prices from the MetaTrader 5 terminal on this PC, when it is running and logged in
     autopilot.start()  # durable research + prospective scoring; the standalone login worker may own the lease
     prediction_archive.start()  # local copy of saved forecasts and experiment results; never sends orders
+    from . import auto_trader
+    auto_trader.start_worker()
     try:
         yield
     finally:
         prediction_archive._stop.set()
         autopilot.stop()
+        auto_trader._stop.set()
 
 
 app = FastAPI(title="candlecast", lifespan=lifespan)
@@ -60,6 +63,10 @@ from .operations_api import router as operations_router
 app.include_router(operations_router)
 from .prediction_archive_api import router as prediction_archive_router
 app.include_router(prediction_archive_router)
+from .depth_api import router as depth_router
+app.include_router(depth_router)
+from .auto_trader_api import router as auto_trader_router
+app.include_router(auto_trader_router)
 PRODUCTION = os.environ.get("CANDLECAST_PRODUCTION") == "1"
 allowed_hosts = [host.strip() for host in os.environ.get("CANDLECAST_ALLOWED_HOSTS", "").split(",") if host.strip()]
 if allowed_hosts:
@@ -325,9 +332,12 @@ def chart_call(conn, symbol: str, interval: str, market: str = "forex", origin: 
     automated = autopilot.promoted_prediction(symbol, interval, now=now) if serve_autopilot else None
     if automated:
         prob_up = automated["prob_up"]
-        state = "call" if automated.get('trade_eligible', abs(prob_up - .5) >= .05) else "wait"
-        return {**automated, "state": state, "calibrated": True, "prob_up": prob_up, "timing": "prospective",
-                "reason": "Forward-qualified shared-gate model" if state=='call' else "Qualified model: this forecast does not clear its frozen cost/signal rule",
+        trade_eligible = bool(automated.get("trade_eligible", abs(prob_up - .5) >= .05))
+        state = "call" if trade_eligible else "wait"
+        return {**automated, "state": state, "forecast_available": True, "trade_eligible": trade_eligible,
+                "calibrated": True, "prob_up": prob_up, "timing": "prospective",
+                "reason": "Forward-qualified shared-gate model" if trade_eligible else
+                          "Model forecast only: it does not clear the frozen cost and signal rules",
                 "direction": "up" if prob_up >= .5 else "down", "probability": _say_pct(prob_up)}
     times = [int(t) for t, in conn.execute(
         "SELECT ts FROM candles WHERE symbol=? AND interval=? ORDER BY ts DESC LIMIT 3", (symbol, interval))][::-1]
@@ -335,16 +345,19 @@ def chart_call(conn, symbol: str, interval: str, market: str = "forex", origin: 
     source = integrity.latest_source(times, interval, now, int(refreshed * 1000) if refreshed else None)
     if source is None:
         _refresh_soon(symbol, interval)
-        return {"state": "waiting", "reason": "The newest candle is still forming or not stored final yet"}
+        return {"state": "waiting", "forecast_available": False, "trade_eligible": False,
+                "reason": "The newest candle is still forming or not stored final yet"}
     target = integrity.target_of(source, interval)
     end = integrity.final_at(target, interval)
     when = integrity.timing(source, interval, now)
     base = {"source_ts": source, "target_ts": target, "target_end": end, "issued_at": now, "timing": when}
     if when == "expired":
         _refresh_soon(symbol, interval)
-        return {**base, "state": "stale", "reason": "Stored candles are behind: the next candle has closed already"}
+        return {**base, "state": "stale", "forecast_available": False, "trade_eligible": False,
+                "reason": "Stored candles are behind: the next candle has closed already"}
     if integrity.in_rollover(source, interval):
-        return {**base, "state": "wait", "reason": "Rollover window (17:00 New York): the model is not trained here"}
+        return {**base, "state": "wait", "forecast_available": False, "trade_eligible": False,
+                "reason": "Rollover window (17:00 New York): the model is not trained here"}
     model_id, name, path, metrics = latest_model(conn, interval, market)
     hist = pd.read_sql(
         "SELECT ts, open, high, low, close, volume FROM candles WHERE symbol=? AND interval=? AND ts<=? "
@@ -360,16 +373,21 @@ def chart_call(conn, symbol: str, interval: str, market: str = "forex", origin: 
         (model_id, symbol, interval, target, shown, source, end, now, raw, int(cal is not None), when, origin),
     )
     conn.commit()
-    return {**base, "state": state, "reason": reason, "model": name, "calibrated": cal is not None,
+    trade_eligible = state == "call"
+    return {**base, "state": state, "forecast_available": True, "trade_eligible": trade_eligible,
+            "reason": reason, "model": name, "calibrated": cal is not None,
             "prob_up": shown, "prob_up_raw": raw, "direction": "up" if shown >= .5 else "down",
             "probability": _say_pct(shown)}
 
 
 @app.post("/api/predict")
 def predict(body: PredictIn):
-    """The Chart Model's call for the pair's next candle. `candles` is accepted for compatibility; the call is
-    always made on the newest final candle the server has stored. state: call | wait (no direction claimed) |
-    stale or waiting (no call: data behind or the candle still forming)."""
+    """Forecast the exact next candle from the newest final stored candle.
+
+    `candles` remains a compatibility field; the server never trusts browser OHLC. `forecast_available` means the
+    model produced an UP/DOWN lean. `trade_eligible` is deliberately stricter and is true only when that forecast
+    clears the frozen validation/cost rule. `stale` or `waiting` means no forecast was produced.
+    """
     worked_on(body.symbol)
     market_for(body.market)
     interval = interval_for(body.minutes)
@@ -399,6 +417,11 @@ def history(symbol: str, minutes: int, limit: int = 12):
         ).fetchall()
         out = []
         for ts, prob_up, source_ts, when, calibrated in preds:
+            # The database retains every prospective forecast for model evaluation. This endpoint is the UI's
+            # trade-call history, so a lean that does not clear the current frozen gate must not become a scored call.
+            gate_probability = float(prob_up) if calibrated else None
+            if integrity.decision(gate_probability, interval)[0] != "call":
+                continue
             # Older rows stored only "last candle + bar length" (a Saturday for a Friday's daily call)
             source = int(source_ts) if source_ts is not None else int(ts) - minutes * 60_000
             target = integrity.target_of(source, interval)
@@ -772,6 +795,13 @@ class SwitchIn(BaseModel):
     on: bool
 
 
+@app.post("/api/paper/pause")
+def paper_pause(body: SwitchIn):
+    """Pause the paper simulator only. Never contact or flatten a broker account."""
+    _view(paper.pause, body.on)
+    return _view(paper.view)
+
+
 @app.post("/api/paper/kill")
 def paper_kill(body: SwitchIn):
     """The kill switch: on closes every open paper trade and the broker positions in the three contracts, and allows
@@ -808,6 +838,55 @@ def broker_connect(body: ConnectIn):
     """Save OpenAlgo's address and API key (in %APPDATA%, never in git or the cloud), then test them."""
     _view(broker.save_connection, body.host, body.apikey)
     return _view(broker.test)
+
+
+class KotakIn(BaseModel):
+    consumer_key: str
+    mobile_number: str
+    ucc: str
+    mpin: str
+    totp_secret: str
+
+
+def _kotak_owner(request: Request) -> None:
+    user = _auth(auth.status, request).get("user")
+    if not user or user.get("role") != "owner":
+        raise HTTPException(403, "Only the workspace owner can change the Kotak Neo connection.")
+
+
+@app.get("/api/kotak")
+def kotak_view():
+    """Kotak Neo market-feed connection: configured or not, hints only (never a secret), and the feed's state."""
+    from . import kotak_feed
+    return kotak_feed.view()
+
+
+@app.post("/api/kotak")
+def kotak_save(body: KotakIn, request: Request):
+    """Encrypt and save the credentials for this Windows user (%APPDATA%, DPAPI), outside the project and git."""
+    _kotak_owner(request)
+    from . import kotak_feed
+    try:
+        return kotak_feed.save(body.model_dump())
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except OSError as e:
+        raise HTTPException(503, str(e))
+
+
+@app.post("/api/kotak/test")
+def kotak_test(request: Request):
+    """Log in once and look up the three MCX gold contracts (market data only), in the Kotak environment."""
+    _kotak_owner(request)
+    from . import kotak_feed
+    return kotak_feed.test()
+
+
+@app.post("/api/kotak/forget")
+def kotak_forget(request: Request):
+    _kotak_owner(request)
+    from . import kotak_feed
+    return kotak_feed.forget()
 
 
 @app.post("/api/broker/disconnect")

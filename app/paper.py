@@ -5,14 +5,13 @@ Contracts (as Indian exchanges list them; none lists XAUUSD, so gold is MCX gold
 - EURUSD, GBPUSD: NSE cross-currency futures, 1 lot = 1,000 euros / pounds, priced in US dollars, paid in rupees;
 - XAUUSD: MCX Gold Petal (1 g), Gold Guinea (8 g) or Gold Mini (100 g), priced in rupees (gold in dollars x USDINR x India's
   import duty).
-Prices are the pairs' 15-minute candles from MetaTrader 5, so a fill is near what the exchange would show, not
-the same.
-Every fill pays half the spread, and every order a discount broker's charges at Zerodha's rates (brokerage 0.03% or
+Prices are proxy 15-minute candles from MetaTrader 5, not executable exchange quotes.
+Every fill pays half the spread plus configurable adverse slippage. Orders use an illustrative fee model (brokerage 0.03% or
 ₹20, exchange transaction charges, SEBI fee, stamp duty on a buy, CTT on an MCX sell, 18% GST). Orders fill only
 while the exchange is open (NSE 09:00-17:00, MCX 09:00-23:30 IST, weekdays). USDINR is a setting: no INR feed is
 downloaded.
 
-Manual mode: Buy, Sell and Close on the Paper Trading page. Auto mode: each weekday at 11:00 IST (days.FREEZE_AT,
+Manual entries require today's eligible signal, fresh prices and affordable whole lots. Auto mode: each weekday at 11:00 IST (days.FREEZE_AT,
 when the Final Prediction is fixed) it buys a pair whose call is at least 0.5 + edge, sells one at most 0.5 - edge
 and stays out otherwise. A position whose call stays the same is kept (no new charges); one whose call flips or
 fades is closed. Risk limits for both modes: most lots per pair, a stop loss and a target at a number of the pair's
@@ -31,6 +30,7 @@ The account lives in trading.db: paper_trades, paper_days, and meta 'paper' for 
 Usage: started by app/server.py (checks every 5 minutes); the website's Paper Trading page.
 """
 import json
+import math
 import threading
 from datetime import date, datetime, time, timedelta, timezone
 from itertools import combinations
@@ -66,14 +66,15 @@ CONTRACTS = {
               "grams": 100, "spread_inr_g": 0.2, "margin": 0.0925},
 }
 GOLD = ["GOLDPETAL", "GOLDGUINEA", "GOLDM"]
-# Zerodha's rates (zerodha.com/charges, November 2026); other discount brokers' are close
+# Illustrative legacy discount-broker fee schedule, not a verified current Kotak tariff.
 FEES = {"NSE": {"exchange": 0.0000035, "stamp": 0.000001, "ctt": 0.0},
         "MCX": {"exchange": 0.000021, "stamp": 0.00002, "ctt": 0.0001}}
 BROKERAGE, BROKERAGE_CAP, SEBI_FEE, GST = 0.0003, 20.0, 0.000001, 0.18
 HOURS = {"NSE": (time(9, 0), time(17, 0)), "MCX": (time(9, 0), time(23, 30))}
 
 DEFAULTS = {
-    "start_balance": 100_000.0,  # rupees
+    "start_balance": 1_000.0,    # virtual rupees; existing accounts keep their starting capital
+    "slippage_bps": 2.0,        # illustrative adverse price movement per fill; 1 bp = 0.01%
     "usdinr": 92.5,              # rupees per US dollar, for the rupee amounts
     "gold": "GOLDPETAL",         # the MCX contract XAUUSD trades as
     "auto": False,               # follow the Final Prediction
@@ -86,8 +87,9 @@ DEFAULTS = {
     "risk_pct": 1.0,             # most % of equity one trade may lose at its stop loss (0 = fixed lots)
     "corr_limit": 0.7,           # pairs this correlated share one risk budget (0 = off)
     "kill": False,               # kill switch
+    "paused": False,             # paper-only pause; never used by the broker worker
 }
-LIMITS = {"start_balance": (1_000, 1e9), "usdinr": (50, 200), "edge": (0, 0.45), "lots": (1, 100),
+LIMITS = {"start_balance": (1_000, 1e9), "slippage_bps": (0, 100), "usdinr": (50, 200), "edge": (0, 0.45), "lots": (1, 100),
           "max_lots": (1, 100), "day_loss_pct": (0.1, 100), "stop_days": (0, 20), "target_days": (0, 20),
           "risk_pct": (0, 5), "corr_limit": (0, 1)}
 WHOLE = {"lots", "max_lots"}
@@ -126,6 +128,18 @@ def half_spread(contract: str, usdinr: float) -> float:
     return c["spread_inr_g"] / 2 * OZ / (usdinr * (1 + GOLD_DUTY))
 
 
+def execution_offset(contract: str, price: float, usdinr: float, slippage_bps: float) -> float:
+    """Adverse spread and slippage in price units; embedded in fills, never deducted twice."""
+    return half_spread(contract, usdinr) + price * slippage_bps / 10_000
+
+
+def round_trip_cost(contract: str, price: float, usdinr: float, slippage_bps: float) -> float:
+    offset = execution_offset(contract, price, usdinr, slippage_bps)
+    return (order_charges(contract, notional(contract, price + offset, 1, usdinr), True)
+            + order_charges(contract, notional(contract, price - offset, 1, usdinr), False)
+            + 2 * offset * per_point(contract, usdinr))
+
+
 def order_charges(contract: str, value: float, buy: bool) -> float:
     """Rupees one order of this value pays: brokerage, exchange, SEBI, GST, and stamp duty on a buy or CTT on a sell."""
     f = FEES[CONTRACTS[contract]["exchange"]]
@@ -149,6 +163,8 @@ def _utc(at: datetime) -> str:
 def settings(app) -> dict:
     row = app.execute("SELECT value FROM meta WHERE key = 'paper'").fetchone()
     stored = json.loads(row[0]) if row else {}
+    if "start_balance" not in stored and app.execute("SELECT 1 FROM paper_trades LIMIT 1").fetchone():
+        stored["start_balance"] = 100_000.0  # preserve the pre-practice default for an existing ledger
     return {**DEFAULTS, **{k: v for k, v in stored.items() if k in DEFAULTS}}
 
 
@@ -159,7 +175,7 @@ def save_settings(change: dict) -> dict:
         try:
             s = settings(app)
             for key, value in change.items():
-                if key not in DEFAULTS or key == "kill":
+                if key not in DEFAULTS or key in ("kill", "paused"):
                     continue  # the kill switch has its own call (kill)
                 if key == "gold":
                     if value not in GOLD:
@@ -176,6 +192,11 @@ def save_settings(change: dict) -> dict:
                     if not lo <= v <= hi:
                         raise PaperError(f"{key} must be between {lo:g} and {hi:g}.")
                     s[key] = int(v) if key in WHOLE else v
+            if s["start_balance"] != settings(app)["start_balance"]:
+                if app.execute("SELECT 1 FROM paper_trades LIMIT 1").fetchone():
+                    raise PaperError("Starting capital is fixed once a paper trade exists. Reset the paper account first.")
+                with app:
+                    app.execute("DELETE FROM paper_days")  # no trades: remove old empty-account baselines
             _store(app, s)
             return s
         finally:
@@ -205,6 +226,10 @@ def _price(app, symbol: str, now: datetime) -> float:
     if row is None:
         raise PriceError(f"No price for {symbol} yet: open its chart once, or wait for the next check.")
     age = now.timestamp() - row[0] / 1000
+    if not isinstance(row[1], (int, float)) or not math.isfinite(row[1]) or row[1] <= 0:
+        raise PriceError(f"No valid price for {symbol}.")
+    if age < -60:
+        raise PriceError(f"{symbol}'s price is dated in the future: not traded at.")
     if age > FRESH:
         raise PriceError(f"{symbol}'s last price is {age / 60:,.0f} minutes old (MetaTrader 5 off, or the market closed): "
                          "not traded at.")
@@ -245,7 +270,15 @@ def _at_stop(t: dict) -> float:
     """Rupees an open trade loses if its stop loss is hit (0 without a stop)."""
     if t["stop_price"] is None:
         return 0.0
-    return abs(t["open_price"] - t["stop_price"]) * per_point(t["contract"], t["usdinr"]) * t["lots"]
+    return _stop_risk(t["contract"], t["open_price"], t["stop_price"], t["side"],
+                      t["usdinr"], t["slippage_bps"]) * t["lots"]
+
+
+def _stop_risk(contract: str, fill: float, stop: float, side: int, usdinr: float, slippage: float) -> float:
+    exit_fill = stop - side * execution_offset(contract, stop, usdinr, slippage)
+    return (max(0, (fill - exit_fill) * side) * per_point(contract, usdinr)
+            + order_charges(contract, notional(contract, fill, 1, usdinr), side == 1)
+            + order_charges(contract, notional(contract, exit_fill, 1, usdinr), side == -1))
 
 
 def _risk_room(app, s: dict, symbol: str, side: int, contract: str, fill: float, stop: float | None) -> tuple[int | None, str]:
@@ -255,7 +288,7 @@ def _risk_room(app, s: dict, symbol: str, side: int, contract: str, fill: float,
     SHARED_RISK budgets with it."""
     if not s["risk_pct"] or stop is None:
         return None, ""
-    per_lot = abs(fill - stop) * per_point(contract, s["usdinr"])
+    per_lot = _stop_risk(contract, fill, stop, side, s["usdinr"], s["slippage_bps"])
     if per_lot <= 0:
         return None, ""
     budget = account(app, s)["equity"] * s["risk_pct"] / 100
@@ -283,7 +316,7 @@ def _risk_room(app, s: dict, symbol: str, side: int, contract: str, fill: float,
 
 def _open_trades(app) -> list[dict]:
     cols = ("id", "symbol", "contract", "side", "lots", "mode", "call_day", "prob_up", "usdinr", "opened_at",
-            "open_price", "open_charges", "stop_price", "target_price", "checked_ts")
+            "open_price", "open_charges", "stop_price", "target_price", "checked_ts", "slippage_bps", "open_impact")
     return [dict(zip(cols, r)) for r in app.execute(
         f"SELECT {', '.join(cols)} FROM paper_trades WHERE closed_at IS NULL ORDER BY id")]
 
@@ -313,6 +346,13 @@ def _today(app, now: datetime, equity: float | None = None) -> dict:
     """Today's row (IST date), made with the equity now when it's the day's first look."""
     day = now.astimezone(IST).date().isoformat()
     row = app.execute("SELECT start_equity, acted, stopped FROM paper_days WHERE day = ?", (day,)).fetchone()
+    if row is not None and not app.execute("SELECT 1 FROM paper_trades LIMIT 1").fetchone():
+        # Older untouched accounts may have a day baseline from the former Rs 100,000 default.
+        start = equity if equity is not None else account(app)["equity"]
+        if row[0] != start:
+            with app:
+                app.execute("UPDATE paper_days SET start_equity=?, stopped=NULL WHERE day=?", (start, day))
+            row = (start, row[1], None)
     if row is None:
         start = equity if equity is not None else account(app)["equity"]
         with app:
@@ -321,9 +361,8 @@ def _today(app, now: datetime, equity: float | None = None) -> dict:
     return {"day": day, "start_equity": row[0], "acted": bool(row[1]), "stopped": row[2]}
 
 
-def _open(app, s: dict, symbol: str, side: int, lots: int | None, mode: str, now: datetime,
-          call: tuple[str, float] | None = None) -> int:
-    """Open a trade; lots None (auto mode) = as many as the risk rules allow, or the lots setting without them."""
+def _entry_plan(app, s: dict, symbol: str, side: int, lots: int | None, now: datetime) -> dict:
+    """Validate a proposed paper entry without placing it. Used by the UI and order path."""
     if symbol not in TICKERS:
         raise PaperError(f"{symbol} isn't traded: only {', '.join(TICKERS)}.")
     if side not in (1, -1):
@@ -332,9 +371,14 @@ def _open(app, s: dict, symbol: str, side: int, lots: int | None, mode: str, now
         raise PaperError("lots must be a whole number, 1 or more.")
     if s["kill"]:
         raise PaperError("The kill switch is on: no new trade until you turn it off.")
+    if s["paused"]:
+        raise PaperError("Paper trading is paused: no new virtual trade.")
     today = _today(app, now)
     if today["stopped"]:
         raise PaperError(f"Stopped for today: {today['stopped']}")
+    equity = account(app, s)["equity"]
+    if today["start_equity"] > 0 and today["start_equity"] - equity >= today["start_equity"] * s["day_loss_pct"] / 100:
+        raise PaperError("Daily virtual loss limit reached: no new paper trade today.")
     contract = contract_for(symbol, s)
     exchange = CONTRACTS[contract]["exchange"]
     if not is_open(exchange, now):
@@ -347,28 +391,52 @@ def _open(app, s: dict, symbol: str, side: int, lots: int | None, mode: str, now
     if held + (lots or 1) > s["max_lots"]:
         raise PaperError(f"At most {s['max_lots']} open lots per pair (Settings).")
     usdinr = s["usdinr"]
-    fill = _price(app, symbol, now) + side * half_spread(contract, usdinr)
+    price = _price(app, symbol, now)
+    offset = execution_offset(contract, price, usdinr, s["slippage_bps"])
+    fill = price + side * offset
     move = _moves(app).get(symbol)
     stop = fill * (1 - side * s["stop_days"] * move) if move and s["stop_days"] else None
     target = fill * (1 + side * s["target_days"] * move) if move and s["target_days"] else None
+    if s["risk_pct"] and stop is None:
+        raise PaperError("Not enough price history for a stop and risk estimate: no paper trade.")
+    if (stop is not None and stop <= 0) or (target is not None and target <= 0):
+        raise PaperError("The configured stop or target is not a valid positive price.")
     allowed, why = _risk_room(app, s, symbol, side, contract, fill, stop)
+    free = account(app, s)["free"]
+    one_value = notional(contract, fill, 1, usdinr)
+    one_need = one_value * CONTRACTS[contract]["margin"] + order_charges(contract, one_value, side == 1)
     if lots is None:
-        lots = min(s["lots"] if allowed is None else allowed, s["max_lots"] - held)
+        lots = min(s["lots"] if allowed is None else allowed, s["max_lots"] - held,
+                   max(0, int(free // one_need)))
         if lots < 1:
+            if free < one_need:
+                raise PaperError(f"One lot needs about Rs {one_need:,.2f}; only Rs {free:,.2f} virtual margin is free.")
             raise PaperError(f"Risk rule: {why}")
     elif allowed is not None and lots > allowed:
         raise PaperError(f"Risk rule: {why} At most {allowed} lot{'' if allowed == 1 else 's'} now.")
     value = notional(contract, fill, lots, usdinr)
     charges = order_charges(contract, value, buy=side == 1)
     need = value * CONTRACTS[contract]["margin"] + charges
-    if (free := account(app, s)["free"]) < need:
+    if free < need:
         raise PaperError(f"Not enough free margin: this trade blocks ₹{need:,.0f}, ₹{free:,.0f} is free.")
+    return {"contract": contract, "lots": lots, "fill": fill, "stop": stop, "target": target,
+            "value": value, "charges": charges, "impact": offset * per_point(contract, usdinr) * lots}
+
+
+def _open(app, s: dict, symbol: str, side: int, lots: int | None, mode: str, now: datetime,
+          call: tuple[str, float] | None = None) -> int:
+    plan = _entry_plan(app, s, symbol, side, lots, now)
+    contract, lots, fill = plan["contract"], plan["lots"], plan["fill"]
+    charges, value = plan["charges"], plan["value"]
     with app:
+        # Freeze the initial capital before the first row; legacy accounts retain their own capital.
+        app.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('paper', ?)", (json.dumps(s),))
         cur = app.execute(
             "INSERT INTO paper_trades (symbol, contract, side, lots, mode, call_day, prob_up, usdinr, opened_at, "
-            "open_price, open_charges, stop_price, target_price, checked_ts) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            (symbol, contract, side, lots, mode, call and call[0], call and call[1], usdinr, _utc(now), fill, charges,
-             stop, target, _latest(app, symbol)[0]))
+            "open_price, open_charges, stop_price, target_price, checked_ts, slippage_bps, open_impact) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (symbol, contract, side, lots, mode, call and call[0], call and call[1], s["usdinr"], _utc(now), fill, charges,
+             plan["stop"], plan["target"], _latest(app, symbol)[0], s["slippage_bps"], plan["impact"]))
     say(f"{mode}: {'bought' if side == 1 else 'sold'} {lots} lot {contract} at {fill:.5g} "
         f"(Rs {value:,.0f}, charges Rs {charges:,.2f})")
     return cur.lastrowid
@@ -376,13 +444,15 @@ def _open(app, s: dict, symbol: str, side: int, lots: int | None, mode: str, now
 
 def _close(app, t: dict, reason: str, at: datetime, price: float) -> float:
     """Close a trade at a price (before the spread); returns its result in rupees."""
-    fill = price - t["side"] * half_spread(t["contract"], t["usdinr"])
+    offset = execution_offset(t["contract"], price, t["usdinr"], t["slippage_bps"])
+    fill = price - t["side"] * offset
     value = notional(t["contract"], fill, t["lots"], t["usdinr"])
     charges = order_charges(t["contract"], value, buy=t["side"] == -1)
     pnl = _gross(t, fill) - t["open_charges"] - charges
     with app:
-        app.execute("UPDATE paper_trades SET closed_at = ?, close_price = ?, close_charges = ?, reason = ?, pnl = ? "
-                    "WHERE id = ? AND closed_at IS NULL", (_utc(at), fill, charges, reason, pnl, t["id"]))
+        app.execute("UPDATE paper_trades SET closed_at = ?, close_price = ?, close_charges = ?, reason = ?, pnl = ?, "
+                    "close_impact = ? WHERE id = ? AND closed_at IS NULL",
+                    (_utc(at), fill, charges, reason, pnl, offset * per_point(t["contract"], t["usdinr"]) * t["lots"], t["id"]))
     say(f"closed #{t['id']} {t['contract']} ({reason}) at {fill:.5g}: Rs {pnl:+,.2f}")
     return pnl
 
@@ -417,8 +487,19 @@ def place(symbol: str, side: str, lots: int) -> int:
         app = connect_app()
         try:
             _refresh(app, [symbol] if symbol in TICKERS else [])
-            return _open(app, settings(app), symbol, {"buy": 1, "sell": -1}.get(side, 0), lots, "manual",
-                         datetime.now(IST))
+            now, s = datetime.now(IST), settings(app)
+            mem = connect_memory()
+            try:
+                row = mem.execute("SELECT prob_up, as_of FROM signals WHERE model='final' AND symbol=? "
+                                  "ORDER BY as_of DESC LIMIT 1", (symbol,)).fetchone()
+            finally:
+                mem.close()
+            decision = _setup(app, s, symbol, now, row[0] if row else None,
+                              called_day(row[1]) if row else None)
+            if not decision["ready"] or decision["side"] != side:
+                raise PaperError(decision["reason"] if not decision["ready"] else "Only the current paper setup's direction is allowed.")
+            return _open(app, s, symbol, {"buy": 1, "sell": -1}.get(side, 0), lots, "manual", now,
+                         (called_day(row[1]), row[0]))
         finally:
             app.close()
 
@@ -445,19 +526,28 @@ def close(trade_id: int) -> float:
 def kill(on: bool) -> dict:
     """The kill switch: on closes every open trade whose exchange is open (the rest at its next open) and allows no
     new trade until it is turned off."""
+    return _set_pause(on, "kill")
+
+
+def pause(on: bool) -> dict:
+    """Pause only virtual entries/exits; leave the broker's global kill flag untouched."""
+    return _set_pause(on, "paused")
+
+
+def _set_pause(on: bool, key: str) -> dict:
     with _lock:
         app = connect_app()
         try:
             s = settings(app)
-            s["kill"] = bool(on)
+            s[key] = bool(on)
             _store(app, s)
-            say(f"kill switch {'on' if on else 'off'}")
+            say(f"{key} {'on' if on else 'off'}")
             if on:
                 now = datetime.now(IST)
                 trades = _open_trades(app)
                 _refresh(app, {t["symbol"] for t in trades})
                 for t in trades:
-                    _close_now(app, t, "kill switch", now)
+                    _close_now(app, t, "paper pause" if key == "paused" else "kill switch", now)
             return s
         finally:
             app.close()
@@ -516,7 +606,7 @@ def _prev_weekday(d: date) -> date:
 
 def _auto(app, s: dict, today: dict, now: datetime) -> None:
     """Follow today's Final Prediction once it is fixed (11:00 IST)."""
-    if not s["auto"] or s["kill"] or today["stopped"] or today["acted"] or now.weekday() >= 5 or now.time() < FREEZE_AT:
+    if not s["auto"] or s["kill"] or s["paused"] or today["stopped"] or today["acted"] or now.weekday() >= 5 or now.time() < FREEZE_AT:
         return
     as_of = _prev_weekday(now.date()).isoformat()  # the final day today's call uses
     mem = connect_memory()
@@ -542,6 +632,12 @@ def _auto(app, s: dict, today: dict, now: datetime) -> None:
                     acted = False  # no fresh price: tried again at the next check
         if want and not any(t["side"] == want for t in held):
             try:
+                decision = _setup(app, s, symbol, now, p, called_day(as_of))
+                if not decision["ready"]:
+                    if decision["retry"]:
+                        acted = False
+                    say(f"auto: {symbol} not traded: {decision['reason']}")
+                    continue
                 _open(app, s, symbol, want, None, "auto", now, (called_day(as_of), p))
             except PriceError:
                 acted = False
@@ -566,9 +662,9 @@ def check() -> None:
             _stops(app, now)
             a = account(app, s)
             today = _today(app, now, a["equity"])
-            if s["kill"]:
+            if s["kill"] or s["paused"]:
                 for t in _open_trades(app):
-                    _close_now(app, t, "kill switch", now)
+                    _close_now(app, t, "paper pause" if s["paused"] else "kill switch", now)
                 return
             lost = today["start_equity"] - a["equity"]
             if not today["stopped"] and today["start_equity"] > 0 and lost >= today["start_equity"] * s["day_loss_pct"] / 100:
@@ -638,7 +734,7 @@ def _trust(app, s: dict, closed: list[dict], first_day: str | None, moves: dict[
             continue
         value = notional(contract, row[1], 1, s["usdinr"])
         cost = (order_charges(contract, value, True) + order_charges(contract, value, False)) / value \
-            + 2 * half_spread(contract, s["usdinr"]) / row[1]
+            + 2 * execution_offset(contract, row[1], s["usdinr"], s["slippage_bps"]) / row[1]
         pair_hits = [h for sym, *_, h in scored if sym == symbol]
         per_pair[symbol] = {"contract": contract, "break_even": 50 + 100 * cost / (2 * move), "cost_pct": 100 * cost,
                             "move_pct": 100 * move, "right": 100 * sum(pair_hits) / len(pair_hits) if pair_hits else None,
@@ -689,9 +785,78 @@ def _ruin(pnl: list[float], equity: float) -> float | None:
 
 def _closed(app) -> list[dict]:
     cols = ("id", "symbol", "contract", "side", "lots", "mode", "call_day", "prob_up", "opened_at", "open_price",
-            "closed_at", "close_price", "open_charges", "close_charges", "reason", "pnl")
+            "closed_at", "close_price", "open_charges", "close_charges", "reason", "pnl", "open_impact", "close_impact")
     return [dict(zip(cols, r)) for r in app.execute(
-        f"SELECT {', '.join(cols)} FROM paper_trades WHERE closed_at IS NOT NULL ORDER BY closed_at")]
+        f"SELECT {', '.join(cols)} FROM paper_trades WHERE closed_at IS NOT NULL ORDER BY closed_at, id")]
+
+
+def _setup(app, s: dict, symbol: str, now: datetime, probability: float | None, call_day: str | None) -> dict:
+    """A rule-based paper candidate, never a promised return or a broker instruction."""
+    result = {"symbol": symbol, "ready": False, "side": None, "lots": 0, "reason": "", "round_trip_cost": None,
+              "retry": False}
+    try:
+        if symbol not in TICKERS:
+            raise PaperError("Unsupported paper symbol.")
+        contract = contract_for(symbol, s)
+        if s["kill"] or s["paused"]:
+            raise PaperError("Paper trading is paused.")
+        if not is_open(CONTRACTS[contract]["exchange"], now):
+            raise PaperError("The market is closed. No new practice trade is available right now.")
+        price = _price(app, symbol, now)
+        cost = round_trip_cost(contract, price, s["usdinr"], s["slippage_bps"])
+        result["round_trip_cost"] = cost
+        if now.astimezone(IST).time() < FREEZE_AT:
+            raise PaperError(f"Wait for today's final signal at {FREEZE_AT:%H:%M} IST.")
+        if call_day != now.astimezone(IST).date().isoformat() or probability is None or not math.isfinite(probability):
+            raise PaperError("No current final signal. Wait for the next market check.")
+        if not 0 <= probability <= 1 or abs(probability - 0.5) < s["edge"] or probability == 0.5:
+            raise PaperError("Signal too weak for the configured threshold. No practice trade right now.")
+        side = 1 if probability > 0.5 else -1
+        result["side"] = "buy" if side == 1 else "sell"
+        move = _moves(app).get(symbol)
+        if not move or not math.isfinite(move) or move <= 0:
+            raise PaperError("Not enough history to compare movement with estimated costs.")
+        if notional(contract, price, 1, s["usdinr"]) * move <= cost:
+            raise PaperError("Typical movement does not cover estimated round-trip costs.")
+        if any(t["symbol"] == symbol for t in _open_trades(app)):
+            raise PaperError("A paper position is already open; manage it before adding another.")
+        plan = _entry_plan(app, s, symbol, side, None, now)
+        result.update(ready=True, lots=plan["lots"], reason="Passes the current paper rules; profit is uncertain.")
+    except PaperError as exc:
+        result["reason"] = str(exc)
+        result["retry"] = isinstance(exc, PriceError)
+    return result
+
+
+def _performance(closed: list[dict], start: float, observed_days: list[str]) -> dict:
+    """Net closed-trade results by IST closing day. Open/unrealized P&L is excluded."""
+    days = {day: {"day": day, "trades": 0, "net": 0.0, "charges": 0.0} for day in observed_days}
+    strategies = {}
+    curve, peak, drawdown, drawdown_pct = start, start, 0.0, 0.0
+    points = []
+    for trade in closed:
+        day = datetime.fromisoformat(trade["closed_at"].replace("Z", "+00:00")).astimezone(IST).date().isoformat()
+        daily = days.setdefault(day, {"day": day, "trades": 0, "net": 0.0, "charges": 0.0})
+        mode = strategies.setdefault(trade["mode"], {"mode": trade["mode"], "trades": 0, "wins": 0, "net": 0.0})
+        daily["trades"] += 1
+        daily["net"] += trade["pnl"]
+        daily["charges"] += trade["open_charges"] + trade["close_charges"]
+        mode["trades"] += 1
+        mode["wins"] += int(trade["pnl"] > 0)
+        mode["net"] += trade["pnl"]
+        curve += trade["pnl"]
+        peak = max(peak, curve)
+        drawdown = max(drawdown, peak - curve)
+        drawdown_pct = max(drawdown_pct, 100 * (peak - curve) / peak if peak > 0 else 0)
+        points.append({"at": trade["closed_at"], "equity": curve})
+    known = [t for t in closed if t["open_impact"] is not None and t["close_impact"] is not None]
+    return {"days": sorted(days.values(), key=lambda d: d["day"], reverse=True),
+            "strategies": list(strategies.values()), "losing_days": sum(d["net"] < -0.005 for d in days.values()),
+            "worst_day": min(0.0, min((d["net"] for d in days.values()), default=0.0)),
+            "worst_trade": min(0.0, min((t["pnl"] for t in closed), default=0.0)),
+            "max_drawdown": drawdown, "max_drawdown_pct": drawdown_pct,
+            "execution_impact": sum(t["open_impact"] + t["close_impact"] for t in known),
+            "impact_trades": len(known), "curve": points}
 
 
 def _first_day(app) -> str | None:
@@ -727,8 +892,13 @@ def view() -> dict:
             for t in open_trades:
                 row = _latest(app, t["symbol"])
                 mark = row[1] if row else t["open_price"]
+                exit_fill = mark - t["side"] * execution_offset(t["contract"], mark, t["usdinr"], t["slippage_bps"])
+                exit_charges = order_charges(t["contract"], notional(t["contract"], exit_fill, t["lots"], t["usdinr"]),
+                                             t["side"] == -1)
                 positions.append({**t, "side": "buy" if t["side"] == 1 else "sell", "price": mark,
                                   "pnl": _gross(t, mark) - t["open_charges"],
+                                  "net_if_closed": _gross(t, exit_fill) - t["open_charges"] - exit_charges,
+                                  "price_stale": row is None or now.timestamp() - row[0] / 1000 > FRESH,
                                   "value": notional(t["contract"], mark, t["lots"], t["usdinr"])})
             closed, first_day = _closed(app), _first_day(app)
             budget = a["equity"] * s["risk_pct"] / 100
@@ -754,14 +924,18 @@ def view() -> dict:
                     "lots_open": sum(t["lots"] for t in open_trades if t["symbol"] == symbol),
                     "lot_risk": lot_risk,
                     "risk_lots": int(budget // lot_risk) if lot_risk and s["risk_pct"] else None,
+                    "setup": _setup(app, s, symbol, now, p, called_day(call_as_of) if call_as_of else None),
                 })
             wins = [t for t in closed if t["pnl"] > 0]
-            curve, points = s["start_balance"], []
-            for t in closed[-300:]:
-                curve += t["pnl"]
-                points.append({"at": t["closed_at"], "equity": curve})
+            performance = _performance(closed, s["start_balance"],
+                                       [r[0] for r in app.execute("SELECT day FROM paper_days")])
+            points = performance.pop("curve")
             return {
                 "settings": s, "account": a, "today": today, "pairs": pairs, "positions": positions,
+                "performance": performance,
+                "simulation": {"only": True, "fee_model": "Illustrative discount-broker schedule; not a Kotak contract note",
+                               "price_model": "MT5 spot candles mapped to futures; not executable exchange quotes",
+                               "slippage_bps": s["slippage_bps"]},
                 "trades": [{**t, "side": "buy" if t["side"] == 1 else "sell"} for t in reversed(closed[-200:])],
                 "stats": {"trades": len(closed), "wins": len(wins),
                           "win_rate": 100 * len(wins) / len(closed) if closed else None,

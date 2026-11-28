@@ -3,6 +3,7 @@ import { assertFocusSymbol } from '../data/instruments';
 
 export interface PaperSettings {
   start_balance: number;
+  slippage_bps: number;
   usdinr: number;
   gold: string;
   auto: boolean;
@@ -15,6 +16,7 @@ export interface PaperSettings {
   risk_pct: number;
   corr_limit: number;
   kill: boolean;
+  paused: boolean;
 }
 
 interface Position {
@@ -34,6 +36,8 @@ interface Position {
   /** The pair's price now, the result so far after the opening charges (₹), and the contract's value (₹). */
   price: number;
   pnl: number;
+  net_if_closed: number;
+  price_stale: boolean;
   value: number;
 }
 
@@ -74,6 +78,7 @@ export interface PairRow {
   lots_open: number;
   lot_risk: number | null;
   risk_lots: number | null;
+  setup: {symbol: string; ready: boolean; side: 'buy' | 'sell' | null; lots: number; reason: string; round_trip_cost: number | null;};
 }
 
 interface TrustCheck {
@@ -100,6 +105,18 @@ export interface PaperView {
   contracts: Record<string, string>;
   gold_contracts: string[];
   auto_at: string;
+  simulation: {only: boolean; fee_model: string; price_model: string; slippage_bps: number;};
+  performance: {
+    days: {day: string; trades: number; net: number; charges: number;}[];
+    strategies: {mode: string; trades: number; wins: number; net: number;}[];
+    losing_days: number;
+    worst_day: number;
+    worst_trade: number;
+    max_drawdown: number;
+    max_drawdown_pct: number;
+    execution_impact: number;
+    impact_trades: number;
+  };
 }
 
 export const fetchPaper = (signal?: AbortSignal) => getJson<PaperView>('/paper', signal);
@@ -109,5 +126,6 @@ export const placeOrder = (symbol: string, side: 'buy' | 'sell', lots: number) =
 };
 export const closeTrade = (id: number) => sendJson<PaperView>('POST', '/paper/close', { id });
 export const saveSettings = (change: Partial<PaperSettings>) => sendJson<PaperView>('POST', '/paper/settings', change);
+export const setPaperPaused = (on: boolean) => sendJson<PaperView>('POST', '/paper/pause', { on });
 export const setKill = (on: boolean) => sendJson<PaperView>('POST', '/paper/kill', { on });
 export const resetAccount = () => sendJson<PaperView>('POST', '/paper/reset', { confirm: 'RESET' });

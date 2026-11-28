@@ -30,6 +30,8 @@ class RiskTests(unittest.TestCase):
             self.app.execute("INSERT INTO candles VALUES (?, '15m', ?, ?, ?, ?, ?, 0)", (symbol, ts, price, price, price, price))
         self.app.commit()
         self.s = paper.settings(self.app)
+        self.s["start_balance"] = 100_000  # these sizing scenarios intentionally use a larger virtual account
+        paper._store(self.app, self.s)
         self.patches = ExitStack()
         self.patches.enter_context(patch.object(paper, "say"))
         self.patches.enter_context(patch.object(paper, "_moves", return_value=MOVES))

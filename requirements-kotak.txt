@@ -1,0 +1,2 @@
+# Kotak Neo SDK for app/kotak_worker.py. Separate environment (.venv-kotak): it needs pandas<3, the main app uses 3.x.
+kotakneoapi==3.0.13

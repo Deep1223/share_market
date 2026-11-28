@@ -58,14 +58,14 @@ export function PredictionView({
   const [drawer, setDrawer] = useState<'call' | 'calls' | 'factors' | null>(null);
   const score = callScore(data.history);
   const up = data.prediction.direction === 'up';
-  // Only a model call that clears its validated margin shows a direction and a percentage. WAIT: the model has no
-  // edge here (its calibrated lean in small print). NO CALL: no model answer, only indicator readings exist.
-  const isCall = data.prediction.state === 'call';
-  const CallIcon = isCall ? up ? ArrowUpRightIcon : ArrowDownRightIcon : MinusIcon;
-  const callLabel = isCall ? `${up ? 'UP' : 'DOWN'} ${data.prediction.probability}%` :
-  data.prediction.state === 'wait' ? 'WAIT' : 'NO CALL';
-  const callHint = !isCall && data.prediction.upPct !== undefined ?
-  `${data.prediction.upPct}% up${data.prediction.calibrated ? '' : ' (uncalibrated)'}` : null;
+  // Hybrid contract: a model answer is always shown as a directional lean. Trade styling, alerts and levels are
+  // reserved for forecasts that clear the frozen validation/cost gate.
+  const isTrade = data.prediction.state === 'call' && data.prediction.tradeEligible;
+  const hasLean = data.prediction.state === 'wait' && data.prediction.forecastAvailable;
+  const CallIcon = isTrade || hasLean ? up ? ArrowUpRightIcon : ArrowDownRightIcon : MinusIcon;
+  const callLabel = isTrade ? `TRADE ${up ? 'UP' : 'DOWN'} ${data.prediction.probability}%` :
+    hasLean ? `LEAN ${up ? 'UP' : 'DOWN'} ${data.prediction.probability}%` : 'NO FORECAST';
+  const callHint = hasLean ? 'NO TRADE' : null;
 
   useEffect(() => pushRecent(market, instrument.symbol), [market, instrument.symbol, pushRecent]);
   // The backend serves 15m, 1h and daily bars — snap any other value so the picker matches what's shown.
@@ -97,9 +97,9 @@ export function PredictionView({
               <button
               type="button"
               onClick={() => setDrawer('call')}
-              title={isCall ? `The call for the next ${timeframeLabel(data.barMinutes)}: details and trade levels` : data.prediction.reason}
+              title={isTrade ? `Qualified trade call for the next ${timeframeLabel(data.barMinutes)}: details and levels` : data.prediction.reason}
               className={`flex h-10 items-center gap-1.5 rounded-[6px] px-3 text-[13px] font-semibold ring-1 transition-opacity duration-150 hover:opacity-80 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 ${
-              !isCall ? 'bg-raised text-muted ring-line' : up ? 'bg-up/10 text-up ring-up/30' : 'bg-down/10 text-down ring-down/30'} ${data.loading ? 'opacity-50' : ''}`}>
+              !isTrade ? 'bg-raised text-muted ring-line' : up ? 'bg-up/10 text-up ring-up/30' : 'bg-down/10 text-down ring-down/30'} ${data.loading ? 'opacity-50' : ''}`}>
 
                 <CallIcon className="h-4 w-4" strokeWidth={2.5} aria-hidden="true" />
                 {callLabel}
@@ -177,7 +177,7 @@ export function PredictionView({
           open={drawer === 'factors'}
           onClose={() => setDrawer(null)}
           title="What the indicators say"
-          description={data.modelSource === 'remote' ? 'Background only: the call comes from your model, which weighs these and more.' : 'Readings only: no model call, and these are not a probability.'}>
+          description={data.modelSource === 'remote' ? 'Background only: the forecast comes from your model, which weighs these and more.' : 'Readings only: no model forecast, and these are not a probability.'}>
             <div className="cc-drawer-body"><Factors prediction={data.prediction} /></div>
           </Dialog>
         </>

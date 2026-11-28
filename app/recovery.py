@@ -138,6 +138,7 @@ def restore(archive, destination):
     problems = validate_tree(destination, manifest)
     if problems:
         raise ValueError("Restore failed verification: " + "; ".join(problems))
+    pause_auto_trader(destination / "auto_trader.db")
     # Paths inside the restored DB refer to this restored copy, never the original live model directory.
     ledger = destination / "automation.db"
     if ledger.exists():
@@ -167,3 +168,26 @@ def restore(archive, destination):
                     conn.execute("UPDATE models SET path=? WHERE id=?", (str(local), ident))
                 conn.commit()
     return {"ok": True, "destination": str(destination), "automation": "paused"}
+
+
+def pause_auto_trader(path):
+    """Restored cash and holdings survive; copied leases cannot start new entries."""
+    if not Path(path).exists():
+        return
+    with closing(sqlite3.connect(path)) as conn:
+        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if "auto_sessions" in tables:
+            for ident, raw in conn.execute("SELECT id,data FROM auto_sessions").fetchall():
+                session = json.loads(raw)
+                if session.get("state") == "running":
+                    session.update(state="stopped", recovery_note="Restored copy: new entries are paused; held positions require fresh prices.")
+                    conn.execute("UPDATE auto_sessions SET data=? WHERE id=?", (json.dumps(session), ident))
+        if "auto_lease" in tables:
+            conn.execute("DELETE FROM auto_lease")
+        if "auto_jobs" in tables:
+            for ident, raw in conn.execute("SELECT id,data FROM auto_jobs").fetchall():
+                job = json.loads(raw)
+                if job.get("state") in ("queued", "collecting", "training", "replaying", "running"):
+                    job.update(state="interrupted", detail="Restored backup: run the unfinished test again.")
+                    conn.execute("UPDATE auto_jobs SET data=? WHERE id=?", (json.dumps(job), ident))
+        conn.commit()

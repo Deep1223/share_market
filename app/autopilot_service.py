@@ -8,7 +8,7 @@ import time
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
-from . import autopilot_store as store, research
+from . import autopilot_store as store, lease_guard, research
 from .config import PREVIEW, ROOT
 
 
@@ -33,6 +33,7 @@ def run():
         lease.__enter__()
     except ValueError:
         return  # login launcher or another supervisor already owns this service
+    guard = lease_guard.Guard(store.DIRECTORY / "service.lock")
     logger = logging.getLogger("autopilot_service")
     logger.setLevel(logging.INFO)
     handler = RotatingFileHandler(store.DIRECTORY / "service.log", maxBytes=2_000_000, backupCount=3, encoding="utf-8")
@@ -41,8 +42,21 @@ def run():
     executable = Path(sys.executable).with_name("python.exe") if os.name == "nt" else Path(sys.executable)
     child = None
     delay = 30
+
+    def keep_lease():
+        """False once another supervisor owns the service. A USB drive reset kills the lock and the log handle."""
+        state = guard.check()
+        if state != "ok":
+            lease_guard.reopen(handler)
+        if state == "reacquired":
+            logger.warning("Service lock was lost (drive reset?) and has been taken back")
+        elif state == "lost":
+            logger.warning("Another supervisor owns the service lock now; this one stops")
+        return state != "lost"
+
+    stopping = False
     try:
-        while True:
+        while not stopping and keep_lease():
             started = time.time()
             try:
                 child = subprocess.Popen(
@@ -62,6 +76,10 @@ def run():
                 reader.start()
                 while child.poll() is None:
                     time.sleep(15)
+                    if not keep_lease():
+                        stopping = True
+                        terminate_child(child)
+                        break
                     try:
                         with store.connect() as conn:
                             heartbeat = store.get(conn, "heartbeat", int(started * 1000))
@@ -80,6 +98,8 @@ def run():
                 logger.warning("Research worker exited, code=%s", child.returncode)
             except Exception:
                 logger.exception("Research worker launch failed")
+            if stopping:
+                break
             if time.time() - started > 600:
                 delay = 30
             logger.info("Retry in %s seconds", delay)
@@ -90,6 +110,7 @@ def run():
             terminate_child(child)
         handler.close()
         logger.removeHandler(handler)
+        guard.close()
         lease.__exit__(None, None, None)
 
 

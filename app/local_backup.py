@@ -19,13 +19,13 @@ import zipfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from .config import BACKUP_DIR, DB_PATH, KNOWLEDGE_DB_PATH, MEMORY_DB_PATH, MODELS_DIR
+from .config import BACKUP_DIR, DB_PATH, KNOWLEDGE_DB_PATH, MEMORY_DB_PATH, MODELS_DIR, MARKET_DIR
 from . import recovery
 
 EVERY = max(3600, int(float(os.environ.get("CANDLECAST_BACKUP_EVERY_HOURS", "6")) * 3600))
 RETENTION_DAYS = max(1, int(os.environ.get("CANDLECAST_BACKUP_RETENTION_DAYS", "14")))
 MIN_KEEP = 4
-DATABASES = (DB_PATH, MEMORY_DB_PATH, KNOWLEDGE_DB_PATH, MODELS_DIR / "autopilot" / "automation.db",
+DATABASES = (DB_PATH, MEMORY_DB_PATH, KNOWLEDGE_DB_PATH, MARKET_DIR / "auto_trader.db", MODELS_DIR / "autopilot" / "automation.db",
              MODELS_DIR / "prediction_archive" / "predictions.db")
 STATUS = BACKUP_DIR / "backup-status.json"
 

@@ -30,6 +30,7 @@ export function ChartPanel({
 }: ChartPanelProps) {
   const [ref, size] = useElementSize<HTMLDivElement>();
   const tick = usePriceTick(price, `${instrument.symbol}-${barMinutes}`, !!forming && !loading);
+  const isTrade = prediction.state === 'call' && prediction.tradeEligible;
 
   return (
     <div aria-label={`${instrument.symbol} chart`} className="flex h-full min-h-0 min-w-0 flex-col">
@@ -61,7 +62,7 @@ export function ChartPanel({
       </div>
 
       <ul className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-muted">
-        {prediction.state === 'call' ? <>
+        {isTrade ? <>
         <li className="flex items-center gap-1.5">
           <span className="h-3 w-2 rounded-[2px] border border-dashed border-accent" aria-hidden="true" />
           Predicted candle
@@ -74,7 +75,9 @@ export function ChartPanel({
           <span className={`w-3.5 border-t border-dashed ${prediction.direction === 'up' ? 'border-up' : 'border-down'}`} aria-hidden="true" />
           Target (TP)
         </li>
-        </> : <li>{prediction.state === 'wait' ? 'WAIT: no validated edge, no levels drawn' : 'No model call: no levels drawn'}</li>}
+        </> : <li>{prediction.forecastAvailable ?
+          `Model lean ${prediction.direction.toUpperCase()} ${prediction.probability}% · not trade-qualified, no levels drawn` :
+          'No model forecast: no levels drawn'}</li>}
         <li className="flex items-center gap-1.5">
           <span className="h-2 w-2 rounded-full bg-up" aria-hidden="true" />
           Past call right

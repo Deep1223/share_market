@@ -63,7 +63,7 @@ CHUNK = 8 << 20
 PART = 64 << 20             # multipart upload part size
 MIN_KEEP = 0.5              # a new snapshot with fewer rows than this share of the last one isn't uploaded
 # The databases CandleCast uses; anything else in the data folder (the old NSE market.db, backtest.db) isn't copied
-DATABASES = [DB_PATH.name, MEMORY_DB_PATH.name, KNOWLEDGE_DB_PATH.name]
+DATABASES = [DB_PATH.name, MEMORY_DB_PATH.name, KNOWLEDGE_DB_PATH.name, "auto_trader.db"]
 
 _log = logger("cloud")
 _lock = threading.Lock()    # one upload at a time in this process
@@ -463,6 +463,9 @@ def restore(force: bool = False) -> int:
                 part.unlink()
                 print(f"  {key}: damaged download (sha256 differs); stopped")
                 return 1
+            if key.removesuffix(".zst") == "auto_trader.db":
+                from .recovery import pause_auto_trader
+                pause_auto_trader(part)
             os.replace(part, dst / key.removesuffix(".zst"))
             print(f"  {key}: {size / 1e6:,.0f} MB")
     finally:
@@ -536,7 +539,8 @@ def storage_view(alert_pct: int, refresh: bool = False) -> dict:
         e, o = manifest.get(key), held.get(PREFIX + key)
         rows.append({"name": name, "what": {DB_PATH.name: "candles, chart models, paper trades",
                                             MEMORY_DB_PATH.name: "calls, scores, AI prompts and answers, log",
-                                            KNOWLEDGE_DB_PATH.name: "lessons the AI prompt quotes"}[name],
+                                            KNOWLEDGE_DB_PATH.name: "lessons the AI prompt quotes",
+                                            "auto_trader.db": "automatic virtual trades, models, market history and decisions"}[name],
                      "local": _size(db), "local_wal": _size(db.with_name(name + "-wal")),
                      "cloud": o and o["size"], "cloud_at": e and e.get("at"),
                      "rows": e and sum(e.get("rows", {}).values()),

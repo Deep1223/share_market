@@ -152,10 +152,14 @@ class ResearchProtocolTests(unittest.TestCase):
             rerun = research.experiment(changed, config, Path(temporary) / "b")
             self.assertEqual(original["candidates"], rerun["candidates"])
             self.assertEqual(original["calibrator"], rerun["calibrator"])
-            self.assertEqual(original['cost_target']['calibrators'], rerun['cost_target']['calibrators'])
-            for name in ('cost_up.txt', 'cost_down.txt'):
-                self.assertEqual((Path(temporary) / 'a' / name).read_bytes(),
-                                 (Path(temporary) / 'b' / name).read_bytes())
+            # 1h uses one joint DOWN/NEUTRAL/UP cost model with a temperature calibrator.
+            self.assertEqual(original['cost_target']['kind'], 'joint_multiclass_v1')
+            self.assertEqual(original['cost_target']['calibrator'], rerun['cost_target']['calibrator'])
+            self.assertEqual((Path(temporary) / 'a' / 'cost_joint.txt').read_bytes(),
+                             (Path(temporary) / 'b' / 'cost_joint.txt').read_bytes())
+            self.assertFalse((Path(temporary) / 'a' / 'cost_up.txt').exists())
+            self.assertEqual(original['rolling_joint']['evidence_type'], 'development_only')
+            self.assertFalse(original['rolling_joint']['promotion_evidence'])
             self.assertEqual((Path(temporary) / "a" / "direction.txt").read_bytes(),
                              (Path(temporary) / "b" / "direction.txt").read_bytes())
 

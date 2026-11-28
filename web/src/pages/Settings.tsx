@@ -11,6 +11,7 @@ import {
   type BrokerTest, type BrokerView } from
 '../utils/broker';
 import { formatRupees } from '../utils/format';
+import { fetchKotak, forgetKotak, saveKotak, testKotak, type KotakIn, type KotakTest } from '../utils/kotak';
 import { AppearanceControls } from '../components/Appearance';
 import { useProfile } from '../contexts/ProfileContext';
 import { useConfirm } from '../components/ConfirmDialog';
@@ -36,6 +37,7 @@ export function Settings() {
       {tab === 'general' && <GeneralSettings />}
       {tab === 'appearance' && <section className="overflow-hidden rounded-xl border border-line bg-surface" aria-label="Appearance settings"><div className="border-b border-line p-6"><h2 className="text-lg font-semibold">Make it feel like yours.</h2><p className="mt-1 text-sm text-muted">Choose your colors and layout. They apply to your workspace, are saved on this device and are still there after you sign out and back in. The website and sign-in page stay light.</p></div><AppearanceControls /></section>}
       {tab === 'security' && <SecurityPanel />}
+      {tab === 'broker' && <KotakPanel />}
       {tab === 'broker' && <BrokerPanel />}
       {tab === 'general' &&
       <Panel id="more-title" title="Other settings">
@@ -165,6 +167,58 @@ function SecurityPanel() {
       </div>
     </Panel>);
 
+}
+
+const KOTAK_EMPTY: KotakIn = { consumer_key: '', mobile_number: '', ucc: '', mpin: '', totp_secret: '' };
+
+function KotakPanel() {
+  const confirm = useConfirm();
+  const [version, setVersion] = useState(0);
+  const { data, error } = usePoll(fetchKotak, 30_000, [version]);
+  const [form, setForm] = useState<KotakIn>(KOTAK_EMPTY);
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<KotakTest | null>(null);
+  const act = async (what: () => Promise<unknown>, done: string) => {
+    setBusy(true);
+    try { await what(); toast.success(done); setVersion((v) => v + 1); }
+    catch (err) { toast.error(err instanceof Error ? err.message : 'Not done'); }
+    finally { setBusy(false); }
+  };
+  const test = () => act(async () => { const out = await testKotak(); setResult(out); if (!out.ok) throw new Error(out.error || 'Kotak test failed'); }, 'Kotak login works');
+  const input = (key: keyof KotakIn, label: string, type = 'text') =>
+    <label key={key} className="flex flex-col gap-1 text-xs text-muted">{label}
+      <input type={type} autoComplete="off" value={form[key]} onChange={(e) => setForm((f) => ({ ...f, [key]: e.target.value }))} className={field} />
+    </label>;
+  return (
+    <Panel id="kotak-title" icon={CableIcon} title="Kotak Neo (MCX gold market data)">
+      <p className="mt-2 text-xs leading-relaxed text-muted">
+        Streams MCX gold depth (GOLD, GOLDM, GOLDPETAL) into the project's tick files during market hours. Market data
+        only: CandleCast never places Kotak orders from here. Details are encrypted for this Windows user and kept outside
+        the project, git and the cloud copy. Anyone signed in to this Windows account could use them, so keep it locked.
+      </p>
+      {error && <div className="mt-3"><ErrorNote>{error}</ErrorNote></div>}
+      {data && !data.environment_ready && <p className="mt-3 text-sm text-down">Run setup_kotak.bat once to install the Kotak SDK environment.</p>}
+      {data?.configured ?
+        <div className="mt-4 flex flex-col gap-2 text-sm">
+          <p><span className="text-muted">Saved for</span> <span className="text-ink">{data.ucc ?? 'unreadable'}</span> <span className="text-muted">· mobile {data.mobile_hint ?? '—'}</span></p>
+          <p className="text-muted">Feed: {data.feed.state.replace(/_/g, ' ')}{data.feed.error ? ` · ${data.feed.error}` : ''}</p>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" disabled={busy || !data.environment_ready} onClick={test} className={ghost}>Test login</button>
+            <button type="button" disabled={busy} onClick={async () => (await confirm({ title: 'Forget Kotak Neo?', message: 'CandleCast deletes the saved Kotak details on this laptop and stops the Kotak feed.', confirmLabel: 'Forget', danger: true })) && act(forgetKotak, 'Forgotten')} className={ghost}>Forget</button>
+          </div>
+        </div> :
+        <form className="mt-4 grid gap-2 sm:grid-cols-2" onSubmit={(e) => { e.preventDefault(); act(() => saveKotak(form), 'Saved').then(() => setForm(KOTAK_EMPTY)); }}>
+          {input('consumer_key', 'Consumer key (Neo app → More → Trade API)', 'password')}
+          {input('mobile_number', 'Registered mobile, e.g. +919876543210')}
+          {input('ucc', 'UCC (client code)')}
+          {input('mpin', 'MPIN', 'password')}
+          {input('totp_secret', 'TOTP secret (the text key shown with the authenticator QR)', 'password')}
+          <button type="submit" disabled={busy || Object.values(form).some((v) => !v)} className={`${button} self-end justify-self-start`}>Save</button>
+        </form>}
+      {result?.contracts && <div className="mt-4 rounded-lg bg-raised/50 p-3 text-sm">
+        {result.contracts.map((c) => <p key={c.symbol} className="mt-1 text-muted">{c.base} → <span className="font-mono text-ink">{c.trading_symbol ?? c.symbol}</span> · token {c.token} · expires {c.expiry}</p>)}
+      </div>}
+    </Panel>);
 }
 
 function BrokerPanel() {

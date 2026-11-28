@@ -1,0 +1,110 @@
+{
+  "report": [
+    {
+      "viewport": "desktop",
+      "route": "/auto-trade",
+      "title": "Automatic trading practice",
+      "width": 1440,
+      "scrollWidth": 1430,
+      "height": 1277,
+      "indices": [
+        "Nifty 50",
+        "Sensex"
+      ],
+      "overflow": []
+    },
+    {
+      "viewport": "desktop",
+      "route": "/model-training",
+      "title": "Test the idea before trusting it.",
+      "width": 1440,
+      "scrollWidth": 1440,
+      "height": 1000,
+      "indices": [],
+      "overflow": []
+    },
+    {
+      "viewport": "desktop",
+      "route": "/trading-flow",
+      "title": "See every step your money takes.",
+      "width": 1440,
+      "scrollWidth": 1430,
+      "height": 1132,
+      "indices": [],
+      "overflow": []
+    },
+    {
+      "viewport": "mobile",
+      "route": "/auto-trade",
+      "title": "Automatic trading practice",
+      "width": 390,
+      "scrollWidth": 390,
+      "height": 2162,
+      "indices": [
+        "Nifty 50",
+        "Sensex"
+      ],
+      "overflow": []
+    },
+    {
+      "viewport": "mobile",
+      "route": "/model-training",
+      "title": "Test the idea before trusting it.",
+      "width": 390,
+      "scrollWidth": 390,
+      "height": 1706,
+      "indices": [],
+      "overflow": []
+    },
+    {
+      "viewport": "mobile",
+      "route": "/trading-flow",
+      "title": "See every step your money takes.",
+      "width": 390,
+      "scrollWidth": 390,
+      "height": 2449,
+      "indices": [],
+      "overflow": []
+    },
+    {
+      "check": "strategy dialog",
+      "checkboxes": 8
+    },
+    {
+      "check": "virtual start",
+      "state": "running",
+      "cash": 10000,
+      "positions": 0,
+      "live": false
+    },
+    {
+      "check": "allocation tree",
+      "text": "Your starting play money\u20b910,000Session started 28 Nov, 18:46 ISTCash kept aside\u20b910,000Required reserve: \u20b92,000. Free cash: \u20b98,000. Waiting does not cost a trading fee.In open virtual trades\u20b90.000 positions \u00b7 Original allocated amountsNo money has been assigned to an open trade.Current total, including price changes\u20b910,000Profit or loss\u20b90.00Estimated costs recorded\u20b90.00The allocation branches show committed amounts and available cash. They may dif"
+    },
+    {
+      "check": "virtual stop",
+      "state": "stopped",
+      "cash": 10000,
+      "positions": 0
+    },
+    {
+      "check": "production endpoints",
+      "health": 200,
+      "pages": {
+        "/auto-trade": 200,
+        "/model-training": 200,
+        "/trading-flow": 200
+      },
+      "unauthenticated_api": 401
+    }
+  ],
+  "errors": [],
+  "checks": {
+    "python_tests": 105,
+    "typescript": "passed",
+    "production_build": "passed",
+    "real_orders_sent": 0,
+    "test_money": "isolated virtual account",
+    "legacy_partial_cache_retry": "passed"
+  }
+}

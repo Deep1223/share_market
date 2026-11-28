@@ -112,10 +112,14 @@ class SourceAndTargetTests(unittest.TestCase):
             f = Fixture(stack, "15m", times, now)
             status, result = predict(15, times[-1])
             self.assertEqual(result["state"], "waiting")
+            self.assertFalse(result["forecast_available"])
+            self.assertFalse(result["trade_eligible"])
             self.assertEqual(f.rows(), [])
             server._last_refresh[("EURUSD", "15m")] = now / 1000  # a refresh finished after 14:30
             status, result = predict(15, times[-1])
             self.assertEqual((result["source_ts"], result["timing"]), (times[-1], "prospective"))
+            self.assertTrue(result["forecast_available"])
+            self.assertFalse(result["trade_eligible"])  # directional lean, frozen trade gate remains closed
 
     def test_the_daily_call_on_friday_is_for_monday_not_saturday(self):
         # Before: target = last candle + 1440 minutes, a Saturday that never exists (predictions 124 and 136).
@@ -138,6 +142,8 @@ class SourceAndTargetTests(unittest.TestCase):
             f = Fixture(stack, "15m", times, now)
             status, result = predict(15, times[-1])
             self.assertEqual(result["state"], "wait")
+            self.assertFalse(result["forecast_available"])
+            self.assertFalse(result["trade_eligible"])
             self.assertIn("Rollover", result["reason"])
             self.assertEqual(f.rows(), [])
 
@@ -160,6 +166,8 @@ class RecorderTests(unittest.TestCase):
             finally:
                 conn.close()
             self.assertEqual(served["source"], "autopilot")
+            self.assertTrue(served["forecast_available"])
+            self.assertTrue(served["trade_eligible"])
             self.assertEqual((recorded["source_ts"], recorded["timing"]), (times[-1], "prospective"))
             self.assertEqual(again["prob_up"], recorded["prob_up"])
             self.assertEqual([(r[2], r[6]) for r in f.rows()], [("prospective", "recorder")])  # once per target
@@ -175,6 +183,9 @@ class ProbabilityTests(unittest.TestCase):
             server._last_refresh[("EURUSD", "15m")] = now / 1000
             status, result = predict(15, times[-1])
             self.assertEqual(result["state"], "wait")
+            self.assertTrue(result["forecast_available"])
+            self.assertFalse(result["trade_eligible"])
+            self.assertEqual(result["direction"], "up")
             self.assertTrue(result["calibrated"])
             self.assertAlmostEqual(result["prob_up_raw"], 0.62)
             self.assertLess(abs(result["prob_up"] - .5), abs(.62 - .5))
@@ -183,13 +194,51 @@ class ProbabilityTests(unittest.TestCase):
             self.assertAlmostEqual(raw, 0.62)
             self.assertAlmostEqual(shown, result["prob_up"])
 
-    def test_an_uncalibrated_model_never_claims_a_direction(self):
+    def test_uncalibrated_model_can_only_be_a_non_trade_lean(self):
         state, reason = integrity.decision(None, "15m", margin=0.01)
         self.assertEqual(state, "wait")
         self.assertIn("Uncalibrated", reason)
         self.assertEqual(integrity.decision(0.6, "15m", margin=0.05)[0], "call")
         self.assertEqual(integrity.decision(0.53, "15m", margin=0.05)[0], "wait")
         self.assertEqual(integrity.decision(0.9, "15m")[0], "wait")  # frozen: no validated margin
+
+        times = [ms("2026-11-23T12:00") + i * M15 for i in range(12)]
+        now = ms("2026-11-23T15:00:40")
+        with ExitStack() as stack:
+            Fixture(stack, "15m", times, now, raw_p=.6, calibrator=None)
+            server._last_refresh[("EURUSD", "15m")] = now / 1000
+            _, result = predict(15, times[-1])
+            self.assertEqual(result["state"], "wait")
+            self.assertTrue(result["forecast_available"])
+            self.assertFalse(result["trade_eligible"])
+            self.assertFalse(result["calibrated"])
+            self.assertEqual(result["direction"], "up")
+
+    def test_only_a_forecast_that_clears_the_gate_is_trade_eligible(self):
+        times = [ms("2026-11-23T12:00") + i * M15 for i in range(12)]
+        now = ms("2026-11-23T15:00:40")
+        with ExitStack() as stack:
+            Fixture(stack, "15m", times, now, raw_p=.62)
+            server._last_refresh[("EURUSD", "15m")] = now / 1000
+            stack.enter_context(patch.object(integrity, "decision", return_value=("call", "Validated edge")))
+            _, result = predict(15, times[-1])
+            self.assertEqual(result["state"], "call")
+            self.assertTrue(result["forecast_available"])
+            self.assertTrue(result["trade_eligible"])
+
+    def test_promoted_forecast_below_its_cost_rule_remains_a_lean(self):
+        times = [ms("2026-11-23T12:00") + i * M15 for i in range(12)]
+        now = ms("2026-11-23T15:00:40")
+        with ExitStack() as stack:
+            Fixture(stack, "15m", times, now)
+            stack.enter_context(patch.object(server.autopilot, "promoted_prediction", return_value={
+                "prob_up": .53, "source": "autopilot", "trade_eligible": False,
+            }))
+            _, result = predict(15, times[-1])
+            self.assertEqual(result["state"], "wait")
+            self.assertTrue(result["forecast_available"])
+            self.assertFalse(result["trade_eligible"])
+            self.assertEqual(result["direction"], "up")
 
     def test_recorded_calls_cannot_be_rewritten(self):
         conn = app_db()
@@ -227,6 +276,7 @@ class HistoryTests(unittest.TestCase):
         with ExitStack() as stack:
             stack.enter_context(patch.object(server, "connect", return_value=conn))
             stack.enter_context(patch.object(integrity, "now_ms", return_value=now))
+            stack.enter_context(patch.dict(integrity.WAIT_MARGIN, {server.INTERVAL_FOR[minutes]: .05}))
             return asyncio.run(request("GET", f"/api/history?symbol=EURUSD&minutes={minutes}"))[1]
 
     def test_a_missing_target_is_not_scored_against_the_next_available_candle(self):
@@ -235,9 +285,23 @@ class HistoryTests(unittest.TestCase):
         base = ms("2026-11-23T10:00")
         for ts, close in ((base, 1.10), (base + 2 * M15, 1.20)):  # the 10:15 target candle is missing
             conn.execute("INSERT INTO candles VALUES ('EURUSD','15m',?,?,?,?,?,1)", (ts, close, close, close, close))
-        conn.execute("INSERT INTO predictions (model_id, symbol, interval, ts, prob_up, source_ts, timing) "
-                     "VALUES (1,'EURUSD','15m',?,.6,?, 'prospective')", (base + M15, base))
+        conn.execute("INSERT INTO predictions (model_id, symbol, interval, ts, prob_up, source_ts, timing, calibrated) "
+                     "VALUES (1,'EURUSD','15m',?,.6,?, 'prospective', 1)", (base + M15, base))
         self.assertEqual(self._history(conn, base + 10 * M15), [])
+
+    def test_a_weak_lean_never_enters_trade_call_history(self):
+        conn = app_db()
+        base = ms("2026-11-23T10:00")
+        for i, close in enumerate((1.10, 1.11, 1.09)):
+            conn.execute("INSERT INTO candles VALUES ('EURUSD','15m',?,?,?,?,?,1)",
+                         (base + i * M15, close, close + .01, close - .01, close))
+        conn.execute("INSERT INTO predictions (model_id,symbol,interval,ts,prob_up,source_ts,timing,calibrated) "
+                     "VALUES (1,'EURUSD','15m',?,.52,?,'prospective',1)", (base + M15, base))
+        conn.execute("INSERT INTO predictions (model_id,symbol,interval,ts,prob_up,source_ts,timing,calibrated) "
+                     "VALUES (1,'EURUSD','15m',?,.60,?,'prospective',1)", (base + 2 * M15, base + M15))
+        history = self._history(conn, base + 10 * M15)
+        self.assertEqual([row["start"] for row in history], [base + 2 * M15])
+        self.assertEqual(history[0]["predicted"], "up")
 
     def test_only_on_time_calls_are_scored_and_the_first_call_per_candle_is_kept(self):
         conn = app_db()
@@ -252,8 +316,8 @@ class HistoryTests(unittest.TestCase):
             (1, base + 3 * M15, .55, None, None),        # an old row without provenance: unverified, not scored
         ]
         for model, ts, p, source, timing in rows:
-            conn.execute("INSERT INTO predictions (model_id, symbol, interval, ts, prob_up, source_ts, timing) "
-                         "VALUES (?,?,?,?,?,?,?)", (model, "EURUSD", "15m", ts, p, source, timing))
+            conn.execute("INSERT INTO predictions (model_id, symbol, interval, ts, prob_up, source_ts, timing, calibrated) "
+                         "VALUES (?,?,?,?,?,?,?,1)", (model, "EURUSD", "15m", ts, p, source, timing))
         got = {h["start"]: h for h in self._history(conn, base + 10 * M15)}
         self.assertEqual(got[base + M15]["predicted"], "down")
         self.assertEqual((got[base + M15]["status"], got[base + M15]["hit"]), ("scored", False))

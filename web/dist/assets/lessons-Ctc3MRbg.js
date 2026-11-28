@@ -1,0 +1,1 @@
+import{g as e}from"./index-BRT96ZqG.js";const i=(o,t)=>e(`/lessons/${o}`,t);function r(o){const t=o.replace(" ","T");return new Date(/(Z|[+-]\d\d:\d\d)$/.test(t)?t:`${t}Z`).toLocaleString(void 0,{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"})}export{i as a,r as f};

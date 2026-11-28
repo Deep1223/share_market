@@ -103,7 +103,10 @@ CREATE TABLE IF NOT EXISTS paper_trades (
     close_price   REAL,
     close_charges REAL,                      -- rupees, with the commodity transaction tax on a sell
     reason        TEXT,                      -- why it closed
-    pnl           REAL                       -- rupees, after both sides' charges
+    pnl           REAL,                      -- rupees, after both sides' charges
+    slippage_bps  REAL NOT NULL DEFAULT 0,    -- per-fill assumption, frozen when opened
+    open_impact   REAL,                      -- spread + slippage, already included in fill/P&L
+    close_impact  REAL                       -- NULL means unrecorded for legacy trades
 );
 CREATE INDEX IF NOT EXISTS idx_paper_open ON paper_trades(closed_at, symbol);
 
@@ -133,6 +136,22 @@ CREATE TABLE IF NOT EXISTS paper_days (
 """
 
 _migrated = False  # fetch.migrate_daily ran in this process
+
+
+def migrate_paper(conn) -> None:
+    """Keep legacy fills intact; their unrecorded execution impact stays unknown."""
+    have = {row[1] for row in conn.execute("PRAGMA table_info(paper_trades)")}
+    for column, kind in {"slippage_bps": "REAL NOT NULL DEFAULT 0", "open_impact": "REAL",
+                         "close_impact": "REAL"}.items():
+        if column not in have:
+            try:
+                conn.execute(f"ALTER TABLE paper_trades ADD COLUMN {column} {kind}")
+            except sqlite3.OperationalError:
+                # Another starting worker may have migrated the same column meanwhile.
+                if column not in {r[1] for r in conn.execute("PRAGMA table_info(paper_trades)")}:
+                    raise
+
+
 # Columns added to predictions after it was first created (2026-11-24); older rows keep NULL
 PREDICTION_COLUMNS = {"source_ts": "INTEGER", "target_end": "INTEGER", "issued_ms": "INTEGER", "prob_raw": "REAL",
                       "calibrated": "INTEGER", "timing": "TEXT", "origin": "TEXT"}
@@ -171,6 +190,7 @@ def connect() -> sqlite3.Connection:
     conn.execute("PRAGMA foreign_keys=ON")
     conn.executescript(SCHEMA)
     migrate_predictions(conn)
+    migrate_paper(conn)
     if not _migrated:
         from .fetch import migrate_daily  # fetch imports this module
         migrate_daily(conn)

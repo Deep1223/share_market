@@ -16,6 +16,10 @@ MINUTES = {"15m": 15, "1h": 60, "1d": 1440}
 CONTEXT = [*[f"pair_{s.lower()}" for s in TICKERS], "london_session", "new_york_session",
            "session_overlap", "time_sin", "time_cos", "ret_24", "ret_96", "volatility_96",
            "volatility_ratio", "atr_fraction", "trend_strength"]
+# Point-in-time bar microstructure proxies. MT5 volume is the number of ticks inside the completed bar; these do not
+# pretend that sampled quotes are a historical tick tape.
+MICRO = ["tick_rate", "tick_rate_ratio_96", "price_speed_3", "range_efficiency",
+         "directional_tick_pressure"]
 # MT5 bars are bid prices. Around the 17:00 New York rollover the spread blows out and then narrows, so the bid
 # jumps back up: a drift that looks significant (t 3-8 on every pair) and cannot be traded. Decisions or outcomes
 # within this many minutes of 17:00 New York are left out of training, every evaluation and live forecasts.
@@ -79,8 +83,16 @@ def prepare(raw: pd.DataFrame, interval: str, now_ms: int | None = None) -> tupl
         tr = pd.concat([df.high - df.low, (df.high - c.shift()).abs(), (df.low - c.shift()).abs()], axis=1).max(axis=1)
         df["atr_fraction"] = tr.rolling(14).mean() / c
         df["trend_strength"] = df.ret_24 / (df.volatility_96 * np.sqrt(24)).replace(0, np.nan)
+        minutes = MINUTES[interval]
+        df["tick_rate"] = df.volume / minutes
+        df["tick_rate_ratio_96"] = df.volume / df.volume.rolling(96).mean().replace(0, np.nan)
+        df["price_speed_3"] = c.pct_change(3, fill_method=None).abs() / max(1., 3 * minutes / 60)
+        span = (df.high - df.low).replace(0, np.nan)
+        df["range_efficiency"] = (c - df.open).abs() / span
+        df["directional_tick_pressure"] = df.body * df.tick_rate_ratio_96
         df = chart_patterns.add(df, interval)  # PATTERNS: levels, swings, SMC zones, candles, flags, Ichimoku
         df = higher_timeframe.add(df, interval)  # HIGHER: the last completed hour and day
+        df = df.copy()  # one contiguous block after ~200 single-column inserts (values unchanged)
         df["label_end_ts"] = df.available_ts.shift(-1)
         df["target_ts"] = df.ts.shift(-1)
         if interval == "1d":
@@ -98,7 +110,7 @@ def prepare(raw: pd.DataFrame, interval: str, now_ms: int | None = None) -> tupl
     if not pieces:
         raise ValueError("No closed candles available yet.")
     result = pd.concat(pieces, ignore_index=True).sort_values(["available_ts", "symbol"])
-    columns = FEATURES + CONTEXT + PATTERNS + HIGHER
+    columns = FEATURES + CONTEXT + MICRO + PATTERNS + HIGHER
     result[columns] = result[columns].replace([np.inf, -np.inf], np.nan)
     # Features were computed on the full series above; only the rows deciding or resolving near rollover go.
     rollover = near_rollover(result.available_ts) | near_rollover(result.label_end_ts)

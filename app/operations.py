@@ -150,8 +150,14 @@ def tick():
         saved["errors"] = [saved[k] for k in ("backup_error", "report_error") if k in saved]
         saved["health"] = live_health()
         try:
-            from . import market_evidence, model_gate
+            from . import external_context, market_evidence, model_gate
             market_evidence.ingest_calendar()
+            try:
+                external_context.collect()  # optional dollar/yield context; its failure never blocks the gate report
+            except Exception as exc:
+                saved['external_context_error'] = f"{type(exc).__name__}: {exc}"[:300]
+            else:
+                saved.pop('external_context_error', None)
             research._write(directory()/'model-gate.json',model_gate.report())
             saved.pop('gate_error',None)
         except Exception as exc:

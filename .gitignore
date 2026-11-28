@@ -21,4 +21,9 @@ models/prediction_archive/
 tools/mt5/*.ex5
 tools/mt5/*.log
 backups/backup-*/
+backups/auto-trader/
 *.db-journal
+
+# MCX depth snapshots and their test reports (app/tick_store.py): kept in the project, never committed
+data/ticks/
+.venv-kotak/

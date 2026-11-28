@@ -97,6 +97,14 @@ CREATE TABLE IF NOT EXISTS calendar_vintages (
  provider_observed_at INTEGER NOT NULL, actual REAL, forecast REAL, previous REAL, revision TEXT NOT NULL,
  fingerprint TEXT NOT NULL UNIQUE);
 CREATE INDEX IF NOT EXISTS calendar_asof ON calendar_vintages(observed_at,currency,scheduled_at);
+CREATE TABLE IF NOT EXISTS external_vintages (
+ id INTEGER PRIMARY KEY, name TEXT NOT NULL, source_series TEXT NOT NULL, observation_date TEXT NOT NULL,
+ value REAL NOT NULL, observed_at INTEGER NOT NULL, fingerprint TEXT NOT NULL UNIQUE);
+CREATE INDEX IF NOT EXISTS external_asof ON external_vintages(name,observed_at);
+CREATE TRIGGER IF NOT EXISTS immutable_external_vintage BEFORE UPDATE ON external_vintages
+ BEGIN SELECT RAISE(ABORT, 'External context vintages cannot be rewritten'); END;
+CREATE TRIGGER IF NOT EXISTS immutable_external_vintage_delete BEFORE DELETE ON external_vintages
+ BEGIN SELECT RAISE(ABORT, 'External context vintages cannot be deleted'); END;
 CREATE TABLE IF NOT EXISTS trade_filter_calls (
  model_id TEXT NOT NULL, symbol TEXT NOT NULL, source_ts INTEGER NOT NULL, issued_at INTEGER NOT NULL,
  target_end INTEGER NOT NULL, close REAL NOT NULL, side INTEGER NOT NULL, chart_score REAL NOT NULL,

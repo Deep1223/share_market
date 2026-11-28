@@ -1,0 +1,1 @@
+import{r as u}from"./index-BRT96ZqG.js";function d(e,r,t){u.useEffect(()=>{if(!r)return;const o=n=>{e.current&&!e.current.contains(n.target)&&t()},s=n=>n.key==="Escape"&&t();return document.addEventListener("mousedown",o),document.addEventListener("keydown",s),()=>{document.removeEventListener("mousedown",o),document.removeEventListener("keydown",s)}},[e,r,t])}export{d as u};

@@ -24,11 +24,11 @@ from .features import FEATURES
 from . import chart_patterns, higher_timeframe, research_features
 from .chart_patterns import PATTERNS
 from .higher_timeframe import HIGHER
-from .research_features import CONTEXT, MINUTES, VERSION, prepare
+from .research_features import CONTEXT, MICRO, MINUTES, VERSION, prepare
 from .train import calibration
 
 DIRECTORY = MODELS_DIR / "research"
-PROTOCOL = "chronological-4-block-cost-target-v2"
+PROTOCOL = "chronological-4-block-cost-target-v3-joint-1h"
 DEFAULT_COSTS = {"XAUUSD": 3.0, "EURUSD": 2.0, "GBPUSD": 2.5}  # assumed round trip, basis points
 PARAMS = dict(objective="binary", learning_rate=.035, num_leaves=15, min_data_in_leaf=100,
               lambda_l2=8., verbosity=-1, seed=1729, deterministic=True, force_col_wise=True, num_threads=2)
@@ -247,7 +247,7 @@ def experiment(raw: pd.DataFrame, config: dict, directory: Path, progress=lambda
                                + Path(__file__).with_name('cost_target.py').read_bytes()).hexdigest()
     # Include derived features: revisions to warm-up history can change them even outside the capped date range.
     digest = hashlib.sha256(pd.util.hash_pandas_object(frame[["symbol", "ts", "open", "high", "low", "close", "volume",
-                                                            "available_ts", "label_end_ts", "next_ret"] + FEATURES + CONTEXT + PATTERNS + HIGHER], index=False).values.tobytes())
+                                                            "available_ts", "label_end_ts", "next_ret"] + FEATURES + CONTEXT + MICRO + PATTERNS + HIGHER], index=False).values.tobytes())
     digest.update(json.dumps({"config": config, "version": VERSION, "protocol": PROTOCOL,
                               "params": PARAMS, "rounds": ROUNDS, "environment": environment, "code_hash": code_hash}, sort_keys=True).encode())
     fingerprint = digest.hexdigest()
@@ -261,6 +261,8 @@ def experiment(raw: pd.DataFrame, config: dict, directory: Path, progress=lambda
                 ("chart_patterns", FEATURES + CONTEXT + PATTERNS)]
     if config["interval"] != "1d":
         families.append(("higher_timeframe", FEATURES + CONTEXT + HIGHER))
+    if config["interval"] == "1h":
+        families.append(("market_context", FEATURES + CONTEXT + HIGHER + MICRO))
     for name, features in families:
         progress(f"Comparing {name} on the selection period")
         model = _fit(blocks["fit"], features)
@@ -307,7 +309,16 @@ def experiment(raw: pd.DataFrame, config: dict, directory: Path, progress=lambda
     }
     directory.mkdir(parents=True, exist_ok=True)
     from . import cost_target
-    report['cost_target'], _ = cost_target.fit(training, blocks['calibration'], features, config['costs_bps'], directory, test)
+    if config["interval"] == "1h":
+        report["cost_target"], _ = cost_target.fit_joint(
+            training, blocks["calibration"], features, config["costs_bps"], directory, test)
+        progress("Running purged rolling three-class development screen")
+        from . import three_class
+        report["rolling_joint"] = three_class.rolling_evaluate(
+            rows, features, config["costs_bps"], outer_folds=4 if rows.date.nunique() < 500 else 8, progress=progress)
+    else:
+        report["cost_target"], _ = cost_target.fit(
+            training, blocks["calibration"], features, config["costs_bps"], directory, test)
     model.save_model(str(directory / "direction.txt"))
     for name, q in zip(("q10", "q50", "q90"), quantile_models):
         q.save_model(str(directory / f"{name}.txt"))

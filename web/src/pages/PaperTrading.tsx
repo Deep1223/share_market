@@ -1,7 +1,10 @@
 import { useEffect, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { CheckCircle2Icon, HistoryIcon, OctagonXIcon, SettingsIcon, ShieldCheckIcon, WalletIcon, XCircleIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import { BrokerTab } from '../components/BrokerTab';
+import { PracticeDecision, PracticeResults } from '../components/PaperPractice';
+import { BeginnerPractice } from '../components/BeginnerPractice';
 import { useConfirm } from '../components/ConfirmDialog';
 import { Chance, Empty, ErrorNote, PageTitle, Panel, tone } from '../components/Bits';
 import { Pagination, pageOf, usePageParam } from '../components/Pagination';
@@ -10,19 +13,22 @@ import { formatMoney, formatRupees } from '../utils/format';
 import { formatSession } from '../utils/finalPrediction';
 import { formatWhen } from '../utils/lessons';
 import {
-  closeTrade, fetchPaper, placeOrder, resetAccount, saveSettings, setKill,
+  closeTrade, fetchPaper, placeOrder, resetAccount, saveSettings, setPaperPaused,
   type PaperSettings, type PaperView, type PairRow } from
 '../utils/paper';
 
 /** Trading: the paper account (dummy rupees, real lot sizes and charges, manual and auto, the trust check) and, once
  *  OpenAlgo is connected, the broker account. */
 export function PaperTrading() {
-  const [tab, setTab] = useState<'paper' | 'broker'>(() => new URLSearchParams(window.location.search).get('tab') === 'broker' ? 'broker' : 'paper');
+  const [params, setParams] = useSearchParams();
+  const advanced = params.get('view') === 'advanced' || params.get('tab') === 'broker';
+  const tab = params.get('tab') === 'broker' ? 'broker' : 'paper';
+  if (!advanced) return <PaperTab beginner />;
   return (
     <div className="flex flex-col gap-6">
-      <PageTitle icon={WalletIcon} title="Trading">
-        Paper trading with dummy money until the trust check passes; then the same calls through a broker with OpenAlgo,
-        in its Analyze mode first.
+      <Link to="/trade" className="text-button">← Back to simple practice</Link>
+      <PageTitle icon={WalletIcon} title="Advanced trading tools">
+        Detailed account information, research checks and settings. Use Practice home for a guided introduction.
       </PageTitle>
       <div role="tablist" aria-label="Where orders go" className="flex gap-1 self-start rounded-xl border border-line bg-surface p-1">
         {([['paper', 'Paper (dummy money)'], ['broker', 'Broker (OpenAlgo)']] as const).map(([key, label]) =>
@@ -31,7 +37,7 @@ export function PaperTrading() {
           type="button"
           role="tab"
           aria-selected={tab === key}
-          onClick={() => setTab(key)}
+          onClick={() => setParams({view: 'advanced', tab: key})}
           className={`rounded-lg px-4 py-1.5 text-sm font-medium ${tab === key ? 'bg-raised text-ink' : 'text-muted hover:text-ink'}`}>
 
             {label}
@@ -43,31 +49,44 @@ export function PaperTrading() {
 
 }
 
-function PaperTab() {
+function PaperTab({beginner = false}: {beginner?: boolean;}) {
   const [version, setVersion] = useState(0);
+  const [busy, setBusy] = useState(false);
   const { data, error } = usePoll(fetchPaper, 30_000, [version]);
   const refresh = () => setVersion((v) => v + 1);
 
   const run = async (what: () => Promise<unknown>, done: string) => {
+    if (busy) return;
+    setBusy(true);
     try {
       await what();
       toast.success(done);
       refresh();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Not done');
+    } finally {
+      setBusy(false);
     }
   };
+
+  if (beginner) return <>
+    {error && <ErrorNote>We could not update your practice account. {error}</ErrorNote>}
+    {!data && !error && <p role="status" className="py-16 text-center text-muted">Loading your practice account…</p>}
+    {data && <BeginnerPractice view={data} run={run} busy={busy} unavailable={!!error} />}
+  </>;
 
   return (
     <div className="flex flex-col gap-6">
       <p className="-mt-2 text-sm text-muted">
-        Dummy money only. XAUUSD trades as MCX gold, EURUSD and GBPUSD as NSE futures, with their real lot sizes, a
-        discount broker's charges and the exchanges' hours.
+        New paper accounts start with ₹1,000. The existing simulator models gold and currency futures using
+        proxy prices and estimated costs. Paper results do not promise real income.
       </p>
       {error && <ErrorNote>{error}</ErrorNote>}
       {data &&
       <>
+          <PracticeDecision view={data} run={run} />
           <AccountPanel view={data} run={run} />
+          <PracticeResults view={data} />
           <PairsPanel view={data} run={run} />
           <PositionsPanel view={data} run={run} />
           <div className="grid gap-6 lg:grid-cols-2">
@@ -115,18 +134,18 @@ function AccountPanel({ view, run }: {view: PaperView;run: Run;}) {
           <button
           type="button"
           onClick={async () => {
-            if (s.kill || await confirm({ title: 'Turn on the kill switch?', message: 'This closes every open paper trade now. No new trade opens until you turn it off.', confirmLabel: 'Close everything', danger: true })) {
-              run(() => setKill(!s.kill), s.kill ? 'Kill switch off' : 'Kill switch on: everything closed');
+            if (s.paused || await confirm({ title: 'Pause paper trading?', message: 'Blocks new paper entries and closes paper positions when fresh prices and an open session are available. No broker order is sent.', confirmLabel: 'Pause paper trading', danger: true })) {
+              run(() => setPaperPaused(!s.paused), s.paused ? 'Paper trading resumed' : 'Paper trading paused; pending exits wait for fresh prices');
             }
           }}
-          className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-semibold ${s.kill ? 'bg-down text-canvas' : 'border border-down/60 text-down hover:bg-down/10'}`}>
+          className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-semibold ${s.paused ? 'bg-down text-canvas' : 'border border-down/60 text-down hover:bg-down/10'}`}>
 
-            <OctagonXIcon className="h-4 w-4" aria-hidden="true" /> {s.kill ? 'Kill switch ON — turn off' : 'Kill switch'}
+            <OctagonXIcon className="h-4 w-4" aria-hidden="true" /> {s.paused ? 'Resume paper trading' : 'Pause paper trading'}
           </button>
         </div>
       }>
 
-      {s.kill && <p className="mt-3 rounded-lg bg-down/10 px-3 py-2 text-sm text-down">The kill switch is on: every trade is closed and no new one is taken, manual or auto.</p>}
+      {(s.paused || s.kill) && <p className="mt-3 rounded-lg bg-down/10 px-3 py-2 text-sm text-down">Paper trading is paused{s.kill ? ' by the global kill switch' : ''}. New entries are blocked; pending paper exits wait for an open session and fresh prices.</p>}
       {today.stopped && <p className="mt-3 rounded-lg bg-amber-400/10 px-3 py-2 text-sm text-amber-400">Stopped for today: {today.stopped}. Trading starts again tomorrow.</p>}
       <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
         <Card label="Equity" value={formatRupees(a.equity)} />
@@ -138,8 +157,8 @@ function AccountPanel({ view, run }: {view: PaperView;run: Run;}) {
       </div>
       <p className="mt-3 text-xs leading-relaxed text-muted">
         Started with {formatRupees(s.start_balance)} of dummy money{view.stats.since && <> on {formatSession(view.stats.since)}</>}. Amounts use
-        ₹{s.usdinr} per US dollar (a setting: no rupee feed is downloaded). Prices are MetaTrader 5's spot rates, close to the
-        exchange's but not the same.
+        ₹{s.usdinr} per US dollar (a setting: no rupee feed is downloaded). Prices are MetaTrader 5's spot rates,
+        not executable exchange quotes. Equity marks open positions before estimated exit costs.
       </p>
     </Panel>);
 
@@ -147,7 +166,7 @@ function AccountPanel({ view, run }: {view: PaperView;run: Run;}) {
 
 function PairsPanel({ view, run }: {view: PaperView;run: Run;}) {
   return (
-    <Panel id="pairs-title" title="Trade by hand">
+    <Panel id="pairs-title" title="Practice today's setup">
       <div className="mt-3 grid gap-3 lg:grid-cols-3">
         {view.pairs.map((p) => <PairCard key={p.symbol} pair={p} view={view} run={run} />)}
       </div>
@@ -186,9 +205,9 @@ function PairCard({ pair: p, view, run }: {pair: PairRow;view: PaperView;run: Ru
         <dd className="text-right tabular-nums text-ink">
           {p.typical_move_pct === null || p.lot_value === null ? '–' : `±${formatRupees(p.lot_value * p.typical_move_pct / 100)}`}
         </dd>
-        <dt className="text-muted">Lots at {view.settings.risk_pct}% risk</dt>
+        <dt className="text-muted">Lots allowed now</dt>
         <dd className="text-right tabular-nums text-ink" title={p.lot_risk === null ? undefined : `${formatRupees(p.lot_risk)} lost per lot at the stop loss`}>
-          {p.risk_lots === null ? '–' : p.risk_lots}
+          {p.setup.lots}
         </dd>
       </dl>
       <div className="mt-1 flex items-center gap-2">
@@ -197,15 +216,16 @@ function PairCard({ pair: p, view, run }: {pair: PairRow;view: PaperView;run: Ru
           <input
             type="number"
             min={1}
-            max={view.settings.max_lots}
+            max={p.setup.lots || view.settings.max_lots}
             value={lots}
             onChange={(e) => setLots(Math.max(1, Math.round(Number(e.target.value) || 1)))}
             className="w-14 rounded-md border border-line bg-canvas px-2 py-1 text-sm text-ink" />
 
         </label>
-        <button type="button" onClick={() => order('buy')} disabled={!p.open || view.settings.kill} className="flex-1 rounded-lg bg-up/15 px-3 py-1.5 text-sm font-semibold text-up hover:bg-up/25 disabled:opacity-40">Buy</button>
-        <button type="button" onClick={() => order('sell')} disabled={!p.open || view.settings.kill} className="flex-1 rounded-lg bg-down/15 px-3 py-1.5 text-sm font-semibold text-down hover:bg-down/25 disabled:opacity-40">Sell</button>
+        <button type="button" onClick={() => order('buy')} disabled={!p.setup.ready || p.setup.side !== 'buy' || lots > p.setup.lots} className="flex-1 rounded-lg bg-up/15 px-3 py-1.5 text-sm font-semibold text-up hover:bg-up/25 disabled:opacity-40">Paper buy</button>
+        <button type="button" onClick={() => order('sell')} disabled={!p.setup.ready || p.setup.side !== 'sell' || lots > p.setup.lots} className="flex-1 rounded-lg bg-down/15 px-3 py-1.5 text-sm font-semibold text-down hover:bg-down/25 disabled:opacity-40">Paper sell</button>
       </div>
+      <p className="text-xs leading-relaxed text-muted">{p.setup.reason}</p>
       <p className="text-[11px] text-muted">{p.exchange} trades {p.hours} on weekdays · {p.lots_open} lot{p.lots_open === 1 ? '' : 's'} open</p>
     </div>);
 
@@ -226,7 +246,7 @@ function PositionsPanel({ view, run }: {view: PaperView;run: Run;}) {
                 <th scope="col" className="px-3 py-2 text-right font-medium">Entry</th>
                 <th scope="col" className="px-3 py-2 text-right font-medium">Now</th>
                 <th scope="col" className="px-3 py-2 text-right font-medium">Stop / target</th>
-                <th scope="col" className="px-3 py-2 text-right font-medium">Result</th>
+                <th scope="col" className="px-3 py-2 text-right font-medium">Est. net if closed</th>
                 <th scope="col" className="py-2 pl-3 text-right font-medium"><span className="sr-only">Close</span></th>
               </tr>
             </thead>
@@ -243,7 +263,7 @@ function PositionsPanel({ view, run }: {view: PaperView;run: Run;}) {
                   <td className="px-3 py-2.5 text-right text-xs tabular-nums text-muted">
                     {t.stop_price === null ? '–' : formatMoney(t.stop_price, t.symbol)} / {t.target_price === null ? '–' : formatMoney(t.target_price, t.symbol)}
                   </td>
-                  <td className={`px-3 py-2.5 text-right font-semibold tabular-nums ${tone(Math.round(t.pnl))}`}>{formatRupees(t.pnl, true)}</td>
+                  <td className={`px-3 py-2.5 text-right font-semibold tabular-nums ${tone(t.net_if_closed)}`}>{formatRupees(t.net_if_closed, true)}{t.price_stale && <span className="block text-xs font-normal text-amber-400">Stale mark</span>}</td>
                   <td className="py-2.5 pl-3 text-right">
                     <button
                   type="button"
@@ -257,7 +277,7 @@ function PositionsPanel({ view, run }: {view: PaperView;run: Run;}) {
             )}
             </tbody>
           </table>
-          <p className="mt-2 text-xs text-muted">Result is after the opening charges; closing pays half the spread and its own charges.</p>
+          <p className="mt-2 text-xs text-muted">Estimated liquidation result includes entry and exit charges, spread and the trade's saved slippage assumption. Actual simulated exit may differ.</p>
         </div>
       }
     </Panel>);
@@ -305,7 +325,7 @@ function TrustPanel({ view }: {view: PaperView;}) {
         <span className={tone(Math.round(stats.net))}>{formatRupees(stats.net, true)}</span> after {formatRupees(stats.charges)} of charges.
         Break-even is the share of calls that must be right just to cover one lot's charges and spread on a typical
         day: {Object.entries(trust.pairs).map(([s, p]) => `${s} ${p.break_even.toFixed(1)}%`).join(', ') || '–'}.
-        Only real money after every check passes.
+        These are research checks. Passing them does not guarantee future profit or enable live trading.
       </p>
     </Panel>);
 
@@ -313,6 +333,7 @@ function TrustPanel({ view }: {view: PaperView;}) {
 
 const FIELDS: {key: keyof PaperSettings;label: string;hint: string;step: number;}[] = [
 { key: 'start_balance', label: 'Starting balance (₹)', hint: 'Dummy money the account began with', step: 1000 },
+{ key: 'slippage_bps', label: 'Slippage per fill (bps)', hint: 'Illustrative adverse movement: 2 bps = 0.02%, plus spread. Saved per new trade.', step: 0.5 },
 { key: 'usdinr', label: 'USDINR', hint: 'Rupees per US dollar, for the amounts', step: 0.1 },
 { key: 'edge', label: 'Auto edge', hint: 'Auto trades calls at least this far from 0.5 (0.08 = 58% / 42%)', step: 0.01 },
 { key: 'risk_pct', label: 'Risk per trade (%)', hint: 'Most of equity one trade may lose at its stop loss; auto sizes lots by it. 0 = off', step: 0.25 },
@@ -349,6 +370,7 @@ function SettingsPanel({ view, run }: {view: PaperView;run: Run;}) {
             type="number"
             step={f.step}
             value={form[f.key] ?? ''}
+            disabled={f.key === 'start_balance' && (view.stats.trades > 0 || view.positions.length > 0)}
             onChange={(e) => setForm({ ...form, [f.key]: e.target.value })}
             className="rounded-md border border-line bg-canvas px-2 py-1.5 text-sm text-ink" />
 

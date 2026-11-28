@@ -46,9 +46,16 @@ def fit_bundle(record, raw, now_ms=None):
                 raise ValueError("Saved feature schema does not match the selected recipe")
             checksums[name] = hashlib.sha256(path.read_bytes()).hexdigest()
         from . import cost_target
-        cost_manifest, cost_checksums = cost_target.fit(training, calibration, features, config['costs_bps'], directory)
+        lineage_cost = record["report"].get("cost_target", {})
+        if interval == "1h" and lineage_cost.get("kind") == cost_target.JOINT_KIND:
+            cost_manifest, cost_checksums = cost_target.fit_joint(
+                training, calibration, features, config["costs_bps"], directory)
+        else:
+            cost_manifest, cost_checksums = cost_target.fit(
+                training, calibration, features, config["costs_bps"], directory)
         checksums.update(cost_checksums)
     manifest = {
+        "artifact_schema": 2 if cost_manifest.get("kind") else 1,
         "id": candidate_id, "interval": interval, "lineage_run": record["id"], "selected": record["report"]["selected"],
         "features": features, "feature_version": VERSION, "calibrator": calibrator,
         "costs_bps": config["costs_bps"], "prior_up": {s: float(training[training.symbol == s].label.mean()) for s in TICKERS},
@@ -95,9 +102,19 @@ class Bundle:
         return probability, ranges
 
     def cost_predict(self, frame):
-        from .cost_target import probabilities
-        spec=self.manifest.get('cost_target')
+        from . import cost_target
+        spec = self.manifest.get("cost_target")
         if not spec:
             return None
-        return probabilities(*[research.calibrated(self.models[n].predict(frame[self.manifest['features']]),spec['calibrators'][n])
-                               for n in ('cost_up','cost_down')])
+        x = frame[self.manifest["features"]]
+        if spec.get("kind") == cost_target.JOINT_KIND:
+            if self.manifest.get("interval") != "1h" or spec.get("class_order") != list(cost_target.CLASS_ORDER):
+                raise ValueError("Joint cost artifact has an incompatible interval or class order")
+            probability = cost_target.calibrated_joint(
+                self.models[spec.get("artifact", "cost_joint")].predict(x, raw_score=True), spec.get("calibrator"))
+            probability = cost_target.validate_joint(probability)
+            return {name: probability[:, i] for i, name in enumerate(cost_target.CLASS_ORDER)}
+        up, down = cost_target.probabilities(*[
+            research.calibrated(self.models[name].predict(x), spec["calibrators"][name])
+            for name in ("cost_up", "cost_down")])
+        return {"up": up, "down": down, "neutral": 1 - up - down}

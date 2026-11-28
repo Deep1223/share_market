@@ -13,7 +13,7 @@ the single place that decides each of those:
   and is not made at all;
 - the rollover band (17:00 New York +- 90 min) is excluded from training, so no call is made there;
 - the displayed probability is the calibrated one; with no calibrator, or no validated edge (WAIT_MARGIN),
-  the state is WAIT and no direction is claimed.
+  the forecast may be shown as a directional lean but it is never trade-eligible.
 """
 from datetime import datetime, timezone
 
@@ -103,7 +103,7 @@ def calibrate(raw: float, calibrator: dict | None) -> float | None:
 
 
 def decision(prob_cal: float | None, interval: str, margin: float | None = None) -> tuple[str, str]:
-    """('call' | 'wait', why). A call needs a calibrated probability and a validated margin it clears."""
+    """Return the trade gate state. `wait` still permits a visible model lean; it forbids a trade call."""
     margin = WAIT_MARGIN.get(interval) if margin is None else margin
     if prob_cal is None:
         return "wait", "Uncalibrated model: its percentage is not a probability yet (retraining adds a calibrator)"

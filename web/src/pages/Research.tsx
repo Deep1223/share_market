@@ -7,9 +7,11 @@ import { TradeFilterPanel } from '../components/TradeFilterPanel';
 import { ProfitFilterPanel } from '../components/ProfitFilterPanel';
 import { OperationsPanel } from '../components/OperationsPanel';
 import { ModelGatePanel } from '../components/ModelGatePanel';
+import { DepthFeedPanel } from '../components/DepthFeedPanel';
+import { McxModelPanel } from '../components/McxModelPanel';
 import { usePoll } from '../hooks/usePoll';
 import { LOCAL_API } from '../utils/marketData';
-import { fetchResearch, startResearch, type Interval, type Pair, type ResearchRun } from '../utils/research';
+import { fetchResearch, startResearch, type Interval, type Pair, type ResearchRun, type RollingJoint } from '../utils/research';
 
 const PAIRS: Pair[] = ['XAUUSD', 'EURUSD', 'GBPUSD'];
 const LABELS: Record<string, string> = {
@@ -18,7 +20,13 @@ const LABELS: Record<string, string> = {
   cost_edge: 'Daily net edge survives uncertainty', cost_stress: 'Positive mean at twice the assumed cost',
   calibration: 'Calibration error within 5 percentage points', all_pairs: 'Positive probability and net edge on every pair',
 };
-const MODEL_NAMES: Record<string, string> = { candle_baseline: 'Original candle features', pair_context: 'Pair identity + market context', chart_patterns: 'Context + chart patterns', higher_timeframe: 'Context + last hour and day' };
+const MODEL_NAMES: Record<string, string> = { candle_baseline: 'Original candle features', pair_context: 'Pair identity + market context', chart_patterns: 'Context + chart patterns', higher_timeframe: 'Context + last hour and day', market_context: 'Context + last hour/day + tick activity' };
+const JOINT_CHECKS: Record<string, string> = {
+  enough_outer_folds: 'At least 4 rolling test blocks', class_support: 'At least 200 outcomes in each of down, neutral and up',
+  probability_edge: 'Three-way probability improvement survives uncertainty', coverage: 'Trades on 5–50% of bars, 500+ trades',
+  net_edge: 'Daily net edge survives uncertainty', cost_stress: 'Positive mean at twice the assumed cost',
+  all_pairs: 'Positive net mean on every pair',
+};
 const number = (value: number | null | undefined, digits = 2, suffix = '') => value == null ? '—' : `${value.toFixed(digits)}${suffix}`;
 const signed = (value: number | null | undefined, suffix = '') => value == null ? '—' : `${value > 0 ? '+' : ''}${value.toFixed(2)}${suffix}`;
 const when = (value: string | number) => new Date(value).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
@@ -51,6 +59,8 @@ export function Research() {
     <AutopilotPanel />
     <OperationsPanel />
     <ModelGatePanel />
+    <DepthFeedPanel />
+    <McxModelPanel />
     {(error || actionError) && <ErrorNote>{actionError || error}</ErrorNote>}
     <Panel id="research-config" title="Run an experiment" aside={<span className="rounded-full bg-accent/10 px-3 py-1 text-sm text-accent">Research · virtual evaluation</span>}>
       <form onSubmit={launch} className="mt-5 flex flex-col gap-4">
@@ -94,6 +104,25 @@ function Stat({ label, value, detail }: { label: string; value: string; detail: 
   return <div className="rounded-lg border border-line bg-raised/30 p-4"><p className="text-sm text-muted">{label}</p><p className="mt-2 text-2xl font-semibold tabular-nums tracking-tight text-ink">{value}</p><p className="mt-2 text-sm leading-relaxed text-muted">{detail}</p></div>;
 }
 
+function RollingJointPanel({ joint }: { joint: RollingJoint }) {
+  const o = joint.overall;
+  const gain = o.brier_gain_ci;
+  const first = joint.folds[0], last = joint.folds[joint.folds.length - 1];
+  return <Panel id="research-joint" title="Up / flat / down test" aside={<span className="text-sm text-muted">Rolling · {joint.folds.length} blocks · development only</span>}>
+    <p className="mt-3 text-sm text-muted">{first?.outer_from} to {last?.outer_until} · {o.n.toLocaleString()} bars · "Flat" means the move was smaller than the assumed cost. A trade needs ≥{number(joint.threshold * 100, 0, '%')} for up or down.</p>
+    <div className="mt-5 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <Stat label="Every-bar lean accuracy" value={number(o.lean_accuracy, 2, '%')} detail="UP or DOWN shown on every bar, scored on direction." />
+      <Stat label="Trade call accuracy" value={number(o.win_rate, 2, '%')} detail={`${o.trades.toLocaleString()} calls · ${number(o.coverage, 1, '%')} of bars`} />
+      <Stat label="Mean after assumed costs" value={signed(o.net_mean_bps, ' bps')} detail={`${number(o.win_after_cost_pct, 1, '%')} of calls won after costs`} />
+      <Stat label="Probability vs each pair's mix" value={gain ? `${signed(gain[0] * 1000)} to ${signed(gain[1] * 1000)}` : 'Not enough evidence'} detail="Brier gain ×1000, 95% interval. A range spanning zero means no edge." />
+    </div>
+    <div className="mt-5 overflow-x-auto"><table className="w-full min-w-[640px] text-left text-sm"><thead className="border-b border-line text-muted"><tr><th className="py-3 font-medium">Pair</th><th className="px-3 font-medium">Lean accuracy</th><th className="px-3 font-medium">Trade calls</th><th className="px-3 font-medium">Call accuracy</th><th className="px-3 font-medium">Net mean</th></tr></thead><tbody>{PAIRS.map(pair => { const p = joint.per_pair[pair]; return p && <tr key={pair} className="border-b border-line/60 last:border-0"><td className="py-3 font-medium">{pair}</td><td className="px-3">{number(p.lean_accuracy, 2, '%')}</td><td className="px-3">{p.trades.toLocaleString()}</td><td className="px-3">{number(p.win_rate, 2, '%')}</td><td className="px-3">{signed(p.net_mean_bps, ' bps')}</td></tr>; })}</tbody></table></div>
+    <details className="mt-5 rounded-lg border border-line p-4"><summary className="cursor-pointer text-sm font-medium text-ink">Screen · {Object.values(joint.checks).filter(Boolean).length}/{Object.keys(joint.checks).length} criteria met</summary>
+      <ul className="mt-4 grid gap-3 sm:grid-cols-2">{Object.entries(joint.checks).map(([key, good]) => <li key={key} className="flex items-start gap-2 text-sm">{good ? <CheckIcon size={17} className="shrink-0 text-up" /> : <XIcon size={17} className="shrink-0 text-muted" />}<span>{JOINT_CHECKS[key] || key}</span></li>)}</ul>
+    </details>
+  </Panel>;
+}
+
 function Report({ run }: { run: ResearchRun }) {
   const r = run.report, m = r.holdout;
   const passed = r.screening.state === 'paper_candidate';
@@ -124,6 +153,7 @@ function Report({ run }: { run: ResearchRun }) {
     <Panel id="research-pairs" title="Results by pair">
       <div className="mt-3 overflow-x-auto"><table className="w-full min-w-[720px] text-left text-sm"><thead className="border-b border-line text-muted"><tr><th className="py-3 font-medium">Pair</th><th className="px-3 font-medium">Direction accuracy</th><th className="px-3 font-medium">Probability skill</th><th className="px-3 font-medium">Signals</th><th className="px-3 font-medium">Net mean</th><th className="px-3 font-medium">Twice the cost</th></tr></thead><tbody>{PAIRS.map(pair => { const p = r.per_symbol[pair]; return <tr key={pair} className="border-b border-line/60 last:border-0"><td className="py-3 font-medium">{pair}</td><td className="px-3">{number(p.accuracy, 2, '%')}</td><td className="px-3">{signed(p.brier_skill * 100, '%')}</td><td className="px-3">{p.trades.toLocaleString()}</td><td className="px-3">{signed(p.net_mean_bps, ' bps')}</td><td className="px-3">{signed(p.double_cost_mean_bps, ' bps')}</td></tr>; })}</tbody></table></div>
     </Panel>
+    {r.rolling_joint && <RollingJointPanel joint={r.rolling_joint} />}
     <div className="grid gap-6 xl:grid-cols-2">
       <Panel id="research-selection" title="How the model was selected">
         <p className="mt-3 text-sm text-muted">Lower Brier score means better probability estimates. Selection uses its own period; the final test does not choose the winner.</p>

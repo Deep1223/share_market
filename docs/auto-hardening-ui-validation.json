@@ -1,0 +1,83 @@
+{
+  "checks": [
+    {
+      "page": "dashboard",
+      "width": 1440,
+      "overflow": false
+    },
+    {
+      "tab": "Market coverage",
+      "width": 1440,
+      "open": true,
+      "overflow": false,
+      "text": "Understand the checks\n\nCoverage, costs and planned events can change the result. These settings never enable real-money "
+    },
+    {
+      "tab": "Trading costs",
+      "width": 1440,
+      "open": true,
+      "overflow": false,
+      "text": "Understand the checks\n\nCoverage, costs and planned events can change the result. These settings never enable real-money "
+    },
+    {
+      "tab": "Event calendar",
+      "width": 1440,
+      "open": true,
+      "overflow": false,
+      "text": "Understand the checks\n\nCoverage, costs and planned events can change the result. These settings never enable real-money "
+    },
+    {
+      "page": "dashboard",
+      "width": 390,
+      "overflow": false
+    },
+    {
+      "tab": "Market coverage",
+      "width": 390,
+      "open": true,
+      "overflow": false,
+      "text": "Understand the checks\n\nCoverage, costs and planned events can change the result. These settings never enable real-money "
+    },
+    {
+      "tab": "Trading costs",
+      "width": 390,
+      "open": true,
+      "overflow": false,
+      "text": "Understand the checks\n\nCoverage, costs and planned events can change the result. These settings never enable real-money "
+    },
+    {
+      "tab": "Event calendar",
+      "width": 390,
+      "open": true,
+      "overflow": false,
+      "text": "Understand the checks\n\nCoverage, costs and planned events can change the result. These settings never enable real-money "
+    },
+    {
+      "savedCosts": true
+    },
+    {
+      "multiDateResult": true
+    },
+    {
+      "page": "/model-training",
+      "width": 1440,
+      "overflow": false
+    },
+    {
+      "page": "/trading-flow",
+      "width": 1440,
+      "overflow": false
+    },
+    {
+      "page": "/model-training",
+      "width": 390,
+      "overflow": false
+    },
+    {
+      "page": "/trading-flow",
+      "width": 390,
+      "overflow": false
+    }
+  ],
+  "errors": []
+}

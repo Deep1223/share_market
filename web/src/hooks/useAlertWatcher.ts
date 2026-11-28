@@ -9,8 +9,8 @@ export function useAlertWatcher(market: Market, symbol: string, prediction: Pred
   const { alerts, markFired } = usePreferences();
 
   useEffect(() => {
-    // Only a model call fires an alert: never a WAIT, nor the uncalibrated indicator readings shown without one
-    if (!enabled || prediction.state !== 'call') return;
+    // A directional lean never fires an alert. Only a forecast that clears the trade gate can do that.
+    if (!enabled || prediction.state !== 'call' || !prediction.tradeEligible) return;
     const key = `${prediction.candle.time}-${minutes}-${prediction.direction}`;
     alerts.
     filter((a) => a.market === market && a.symbol === symbol).

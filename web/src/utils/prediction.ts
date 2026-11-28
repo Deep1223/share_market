@@ -157,7 +157,9 @@ export function predictNext(instrument: Instrument, minutes: number, candles: Ca
 
   return {
     state: 'none',
-    reason: 'No model call yet: indicator readings only (not a probability)',
+    forecastAvailable: false,
+    tradeEligible: false,
+    reason: 'No model forecast yet: indicator readings only (not a probability)',
     direction,
     probability,
     expectedMovePct: move / open * 100,
@@ -171,6 +173,8 @@ export function predictNext(instrument: Instrument, minutes: number, candles: Ca
 
 interface RemoteCall {
   state: 'call' | 'wait' | 'stale' | 'waiting';
+  forecastAvailable?: boolean;
+  tradeEligible?: boolean;
   reason?: string;
   direction?: Direction;
   probability?: number;
@@ -182,18 +186,22 @@ interface RemoteCall {
 }
 
 /**
- * Applies the model's answer. A call or a wait carries the model's own probability (calibrated when it says so);
- * stale/waiting means the model made no call, so the indicator readings stay state 'none'. The price levels are
- * mirrored when the model leans the other way.
+ * Applies the model answer as two separate decisions: every available answer becomes an UP/DOWN lean, while only
+ * a trade-eligible answer becomes a call. Unavailable/stale data leaves the indicator panel in state 'none'.
  */
 export function withRemote(p: Prediction, remote: RemoteCall): Prediction {
-  if ((remote.state !== 'call' && remote.state !== 'wait') || remote.direction === undefined || remote.probability === undefined) {
-    return { ...p, state: 'none', reason: remote.reason ?? p.reason };
+  const forecastAvailable = remote.forecastAvailable ??
+    ((remote.state === 'call' || remote.state === 'wait') && remote.direction !== undefined && remote.probability !== undefined);
+  const tradeEligible = remote.tradeEligible ?? (remote.state === 'call');
+  if (!forecastAvailable || remote.direction === undefined || remote.probability === undefined) {
+    return { ...p, state: 'none', forecastAvailable: false, tradeEligible: false, reason: remote.reason ?? p.reason };
   }
-  p = { ...p, source: remote.source, candidateId: remote.candidateId, state: remote.state, reason: remote.reason,
+  p = { ...p, source: remote.source, candidateId: remote.candidateId,
+    state: tradeEligible ? 'call' : 'wait', forecastAvailable: true, tradeEligible,
+    reason: remote.reason,
     upPct: remote.probUp === undefined ? undefined : Math.round(remote.probUp * 1000) / 10,
     calibrated: remote.calibrated, timing: remote.timing };
-  const probability = Math.round(clamp(remote.probability, 0, 100));
+  const probability = Math.round(clamp(remote.probability, 0, 100) * 10) / 10;
   if (remote.direction === p.direction) return { ...p, probability, confidence: confidenceFor(probability) };
   const o = p.candle.open;
   return {

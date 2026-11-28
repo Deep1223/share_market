@@ -166,6 +166,13 @@ def publish(conn, frame, interval, quotes, now, clock=None):
                 bundle = _bundles[candidate["id"]] = models.Bundle(candidate)
             p, ranges = bundle.predict(latest)
             cost_p = bundle.cost_predict(latest) if hasattr(bundle,'cost_predict') else None
+            if cost_p is not None:
+                # Validate every row before anything is written: a broken cost head must not leave forecasts
+                # recorded without their cost probabilities.
+                simplex = np.column_stack([np.asarray(cost_p[name], dtype=float) for name in ("down", "neutral", "up")])
+                if simplex.shape[0] != len(latest) or not np.isfinite(simplex).all() or (simplex < -1e-9).any() \
+                        or not np.allclose(simplex.sum(axis=1), 1., atol=1e-6):
+                    raise ValueError("Cost model returned an invalid probability simplex")
             issued = max(now, clock()) if clock else now
             for i, row in enumerate(latest.itertuples()):
                 target, end = target_window(int(row.ts), interval)
@@ -192,9 +199,10 @@ def publish(conn, frame, interval, quotes, now, clock=None):
                     conn.execute("INSERT INTO forecast_sources VALUES (?,?,?)",
                                  (cur.lastrowid, source_receipt["close"], source_receipt["observed_at"]))
                     if cost_p is not None:
-                        spec=bundle.manifest['cost_target']
-                        conn.execute('INSERT INTO cost_forecasts VALUES (?,?,?,?,?)',
-                                     (cur.lastrowid,float(cost_p[0][i]),float(cost_p[1][i]),spec['costs_bps'][row.symbol],spec['policy']))
+                        spec = bundle.manifest["cost_target"]
+                        conn.execute("INSERT INTO cost_forecasts VALUES (?,?,?,?,?)",
+                                     (cur.lastrowid, float(cost_p["up"][i]), float(cost_p["down"][i]),
+                                      spec["costs_bps"][row.symbol], spec["policy"]))
                 forecast_audit.note(conn, candidate["id"], row.symbol, interval, int(row.ts), int(row.available_ts),
                                     issued, "recorded_before_outcome", detail="fresh_quote" if entry else "missing_or_stale_quote")
         except sqlite3.Error:
@@ -223,11 +231,25 @@ def forward_rows(conn, candidate_id, since=0):
                        "LEFT JOIN cost_forecasts cost ON cost.forecast_id=f.id "
                        "WHERE candidate_id=? AND resolution='scored' AND issued_at>=? ORDER BY issued_at,symbol",
                        conn, params=(candidate_id, since))
+    manifest_row = conn.execute("SELECT manifest FROM candidates WHERE id=?", (candidate_id,)).fetchone()
+    manifest = json.loads(manifest_row[0]) if manifest_row else {}
+    cost_spec = manifest.get("cost_target") or {}
+    rows["prob_neutral_after_cost"] = 1 - rows.prob_up_after_cost - rows.prob_down_after_cost
+    rows["cost_model_kind"] = cost_spec.get("kind", "legacy_dual" if cost_spec else "none")
+    rows["cost_policy"] = cost_spec.get("policy")
+    priors = cost_spec.get("class_priors", {})
+    for index, name in enumerate(("down", "neutral", "up")):
+        rows[f"prior_{name}_after_cost"] = rows.symbol.map(
+            lambda symbol: (priors.get(symbol) or [np.nan, np.nan, np.nan])[index])
     rows['execution_verified'] = rows.execution_status.eq('verified_quote_estimate') & rows.context_at.notna() & rows.execution_entry_ts.notna()
     rows['prior_up'] = rows.shared_prior.fillna(rows.prior_up)
-    signal=(rows.prob_up-.5).abs()>=.05
-    has_cost=rows.prob_up_after_cost.notna()
-    signal &= ~has_cost | ((rows.prob_up>=.5)&(rows.prob_up_after_cost>=.55)) | ((rows.prob_up<.5)&(rows.prob_down_after_cost>=.55))
+    gate = cost_spec.get("gate", {})
+    direction_margin = float(gate.get("direction_margin", .05))
+    matching_probability = float(gate.get("matching_class_probability", .55))
+    signal = (rows.prob_up - .5).abs() >= direction_margin
+    has_cost = rows.prob_up_after_cost.notna()
+    signal &= ~has_cost | ((rows.prob_up >= .5) & (rows.prob_up_after_cost >= matching_probability)) | \
+              ((rows.prob_up < .5) & (rows.prob_down_after_cost >= matching_probability))
     rows['net_bps']=pd.to_numeric(rows.observed_net,errors='coerce').where(signal & rows.execution_verified)
     rows['stress_net_bps']=pd.to_numeric(rows.stress_net_bps,errors='coerce').where(signal & rows.execution_verified)
     rows['entry_price']=rows.context_bid.where(rows.execution_verified)
@@ -506,12 +528,15 @@ def reconcile_versions():
 
 def run():
     global _trainer, _feeder, _maintainer
-    from . import operations
+    from . import lease_guard, mcx_feed, operations
+    _depth = None
     # One leader owns both forecasting and scheduling, even if the UI server and login task coexist.
     while not _stop.is_set():
         try:
             with research.run_lock(store.DIRECTORY / "leader.lock"):
                 lease_stop = threading.Event()
+                # A USB drive reset can kill this lock while the process lives on; see app/lease_guard.py.
+                guard = lease_guard.Guard(store.DIRECTORY / "leader.lock")
                 try:
                     reconcile_versions()
                     _trainer = threading.Thread(target=trainer, args=(lease_stop,), name="autopilot_research", daemon=True)
@@ -520,12 +545,25 @@ def run():
                     _feeder.start()
                     _maintainer = threading.Thread(target=operations.run, args=(lease_stop, _stop), name="autopilot_operations", daemon=True)
                     _maintainer.start()
+                    # MCX gold depth collection to project files; independent of forecasting and never places orders.
+                    _depth = threading.Thread(target=mcx_feed.run, args=(lease_stop,), name="mcx_depth", daemon=True)
+                    _depth.start()
                     with store.connect() as conn:
                         store.put(conn, "leader_pid", os.getpid())
                         store.put(conn, "feature_version", VERSION)
                         store.event(conn, "started", "Autonomous worker acquired the leader lease")
                     backoff = EVERY
                     while not _stop.is_set():
+                        lease = guard.check()
+                        if lease != "ok":
+                            try:
+                                with store.connect() as conn:
+                                    store.event(conn, "lease_" + lease, "Leader lock lost (drive reset?); " + (
+                                        "taken back" if lease == "reacquired" else "another worker leads now, this one waits"))
+                            except Exception:
+                                pass
+                            if lease == "lost":
+                                break
                         try:
                             cycle(download=False, background_feed=True)
                             backoff = EVERY
@@ -545,6 +583,9 @@ def run():
                         if _maintainer is not None and not _maintainer.is_alive():
                             _maintainer = threading.Thread(target=operations.run, args=(lease_stop, _stop), name="autopilot_operations", daemon=True)
                             _maintainer.start()
+                        if not _depth.is_alive():
+                            _depth = threading.Thread(target=mcx_feed.run, args=(lease_stop,), name="mcx_depth", daemon=True)
+                            _depth.start()
                         _stop.wait(backoff)
                 finally:
                     lease_stop.set()
@@ -555,6 +596,9 @@ def run():
                         _feeder.join()
                     if _maintainer is not None:
                         _maintainer.join()
+                    if _depth is not None:
+                        _depth.join(timeout=30)
+                    guard.close()
         except ValueError:
             _stop.wait(60)  # another healthy process owns the same data folder
         except Exception:
@@ -599,17 +643,34 @@ def promoted_prediction(symbol, interval, source_ts=None, as_of=None, now=None):
                 continue
             if as_of is not None and day_of(row["source_ts"]) != as_of:
                 continue
-            manifest=json.loads(row['manifest'])
-            trade_eligible=abs(row['prob_up']-.5)>=.05 and row['context_at'] is not None
-            if manifest.get('cost_target') and row['prob_up_after_cost'] is None:
-                trade_eligible=False
-            if row['prob_up_after_cost'] is not None:
-                trade_eligible &= (row['prob_up_after_cost'] if row['prob_up']>=.5 else row['prob_down_after_cost'])>=.55
+            manifest = json.loads(row["manifest"])
+            cost_spec = manifest.get("cost_target") or {}
+            gate = cost_spec.get("gate", {})
+            direction_margin = float(gate.get("direction_margin", .05))
+            matching_probability = float(gate.get("matching_class_probability", .55))
+            trade_eligible = abs(row["prob_up"] - .5) >= direction_margin and row["context_at"] is not None
+            if cost_spec and row["prob_up_after_cost"] is None:
+                trade_eligible = False
+            if row["prob_up_after_cost"] is not None:
+                matching = row["prob_up_after_cost"] if row["prob_up"] >= .5 else row["prob_down_after_cost"]
+                trade_eligible &= matching >= matching_probability
+            neutral = None if row["prob_up_after_cost"] is None else max(
+                0., 1 - row["prob_up_after_cost"] - row["prob_down_after_cost"])
+            class_probability = {"down": row["prob_down_after_cost"], "neutral": neutral,
+                                 "up": row["prob_up_after_cost"]}
+            finite_class = {name: value for name, value in class_probability.items() if value is not None}
+            cost_class = max(finite_class, key=finite_class.get) if finite_class else None
             return {"prob_up": row["prob_up"], "candidate_id": row["candidate_id"], "issued_at": row["issued_at"],
-                    'trade_eligible':bool(trade_eligible),'prob_up_after_cost':row['prob_up_after_cost'],
-                    'prob_down_after_cost':row['prob_down_after_cost'],
-                    'range_kind':manifest.get('ranges_method','conditional_quantiles'),
-                    "target_end": row["target_end"], "source": "autopilot", "q10": row["q10"], "q50": row["q50"], "q90": row["q90"]}
+                    "trade_eligible": bool(trade_eligible), "trade_direction":
+                        ("up" if row["prob_up"] >= .5 else "down") if trade_eligible else None,
+                    "prob_up_after_cost": row["prob_up_after_cost"],
+                    "prob_down_after_cost": row["prob_down_after_cost"],
+                    "prob_neutral_after_cost": neutral, "cost_class": cost_class,
+                    "cost_model_kind": cost_spec.get("kind", "legacy_dual" if cost_spec else None),
+                    "cost_policy": cost_spec.get("policy"),
+                    "range_kind": manifest.get("ranges_method", "conditional_quantiles"),
+                    "target_end": row["target_end"], "source": "autopilot", "q10": row["q10"],
+                    "q50": row["q50"], "q90": row["q90"]}
     return None
 
 

@@ -33,11 +33,15 @@ const Help = lazy(() => import('./pages/Help').then(module => ({ default: module
 const ProductNotes = lazy(() => import('./pages/ProductNotes').then(module => ({ default: module.ProductNotes })));
 const Billing = lazy(() => import('./pages/Billing').then(module => ({ default: module.Billing })));
 const NotFound = lazy(() => import('./pages/NotFound').then(module => ({ default: module.NotFound })));
+const AutoTrading = lazy(() => import('./pages/AutoTrading').then(module => ({ default: module.AutoTrading })));
+const AutoTraining = lazy(() => import('./pages/AutoTraining').then(module => ({ default: module.AutoTraining })));
+const TradingFlow = lazy(() => import('./pages/TradingFlow').then(module => ({ default: module.TradingFlow })));
 
 const TITLES: Record<string, string> = { '/': 'A clearer perspective', '/dashboard': 'Dashboard', '/login': 'Sign in', '/signup': 'Create account', '/pricing': 'Pricing', '/help': 'Help center', '/privacy': 'Privacy & data', '/product-notes': 'Product notes', '/prediction': 'Final Prediction', '/ai': 'AI Analyst', '/trade': 'Paper trading', '/chart': 'Chart workspace', '/pairs': 'Pair Moves', '/scores': 'Scores', '/monitor': 'Health Monitor', '/storage': 'Storage', '/settings': 'Settings', '/how': 'Workflow guide', '/billing': 'Plan & billing' };
 function PageMeta() {
   const { pathname, hash } = useLocation();
   useEffect(() => {
+    Object.assign(TITLES, {'/auto-trade': 'Automatic practice', '/model-training': 'Train & test', '/trading-flow': 'How money moves'});
     document.title = (pathname === '/prediction-data' ? 'Prediction Data' : pathname === '/research' ? 'Prediction Lab' : TITLES[pathname] || 'Page not found') + ' \u00b7 CandleCast';
     if (hash) requestAnimationFrame(() => document.getElementById(hash.slice(1))?.scrollIntoView());
     else window.scrollTo({ top: 0, behavior: 'instant' });
@@ -55,6 +59,9 @@ function Experience() {
       <Route path="/signup" element={<Signup />} />
       <Route element={<AuthGate><PreferencesProvider><MarketProvider><AppLayout /></MarketProvider></PreferencesProvider></AuthGate>}>
         <Route path="/research" element={<Research />} />
+        <Route path="/auto-trade" element={<AutoTrading />} />
+        <Route path="/model-training" element={<AutoTraining />} />
+        <Route path="/trading-flow" element={<TradingFlow />} />
         <Route path="/prediction-data" element={<PredictionData />} />
         <Route path="/dashboard" element={<Overview />} /><Route path="/prediction" element={<FinalPrediction />} /><Route path="/ai" element={<AIAnalyst />} /><Route path="/trade" element={<PaperTrading />} /><Route path="/chart" element={<Predict />} /><Route path="/pairs" element={<PairMoves />} /><Route path="/scores" element={<Scores />} /><Route path="/monitor" element={<Monitor />} /><Route path="/storage" element={<Storage />} /><Route path="/settings" element={<Settings />} /><Route path="/how" element={<HowItWorks />} /><Route path="/billing" element={<Billing />} />
         <Route path="/trikal" element={<Navigate to="/prediction" replace />} /><Route path="/world" element={<Navigate to="/pairs" replace />} /><Route path="/krishna" element={<Navigate to="/monitor" replace />} />

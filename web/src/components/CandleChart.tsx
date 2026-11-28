@@ -38,8 +38,8 @@ export function CandleChart({ width: W, height: H, candles, forming, prediction,
   const [hover, setHover] = useState<{index: number;y: number;} | null>(null);
 
   const p = prediction.candle;
-  // Only a model call draws a predicted candle, target and stop: WAIT and NO CALL claim no direction.
-  const isCall = prediction.state === 'call';
+  // Only a trade-qualified forecast draws a predicted candle, target and stop. A lean remains directional text only.
+  const isCall = prediction.state === 'call' && prediction.tradeEligible;
   // EURUSD and GBPUSD have no volume: their price pane takes the volume pane's room
   const maxVol = Math.max(...candles.map((c) => c.volume), forming?.volume ?? 0, 0);
   const hasVol = maxVol > 0;
@@ -315,12 +315,16 @@ function CandleTip({ candle: c, minutes, decimals, entry }: {candle: Candle;minu
 
 function PredictedTip({ prediction, forming, minutes, decimals }: {prediction: Prediction;forming: Candle | null;minutes: number;decimals: number;}) {
   const up = prediction.direction === 'up';
-  if (prediction.state !== 'call') {
+  if (prediction.state !== 'call' || !prediction.tradeEligible) {
+    const lean = prediction.forecastAvailable;
     return (
       <div className="space-y-1">
-        <p className="mb-1.5 font-semibold text-muted">{prediction.state === 'wait' ? 'WAIT' : 'NO CALL'}</p>
+        <p className="mb-1.5 font-semibold text-muted">
+          {lean ? `LEAN ${up ? 'UP' : 'DOWN'} ${prediction.probability}%` : 'NO FORECAST'}
+        </p>
+        {lean && <p className="font-medium text-muted">NO TRADE · no target or stop levels</p>}
         <p className="text-muted">{prediction.reason}</p>
-        {prediction.upPct !== undefined && <TipRow label="model, up" value={`${prediction.upPct}%${prediction.calibrated ? '' : ' (raw)'}`} />}
+        {lean && prediction.upPct !== undefined && <TipRow label="model, up" value={`${prediction.upPct}%${prediction.calibrated ? '' : ' (raw)'}`} />}
       </div>);
   }
   return (

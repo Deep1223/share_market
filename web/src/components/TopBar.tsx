@@ -27,10 +27,11 @@ export function TopBar() {
   const [reviews, setReviews] = useState(false);
   const { data: review } = usePoll(fetchAiReview, 30_000, [reviewVersion]);
   const { profile } = useProfile();
-  const { pathname } = useLocation();
+  const { pathname, search: query } = useLocation();
+  const practice = ['/auto-trade', '/model-training', '/trading-flow'].includes(pathname) || pathname === '/trade' && new URLSearchParams(query).get('view') !== 'advanced' && new URLSearchParams(query).get('tab') !== 'broker';
   const account = useRef<HTMLDetailsElement>(null);
   const clock = useIstClock();
-  const page = NAV_GROUPS.flatMap(group => group.links).find(link => link.to === pathname)?.label || 'Workflow guide';
+  const page = pathname === '/trade' && !practice ? 'Advanced trading tools' : NAV_GROUPS.flatMap(group => group.links).find(link => link.to === pathname)?.label || 'Workflow guide';
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); setSearch(prev => !prev); }
@@ -60,14 +61,14 @@ export function TopBar() {
   };
   return <>
     <header className="app-topbar"><div className="topbar-main"><div className="breadcrumbs"><span className="workspace-crumb">Workspace</span><ChevronRightIcon className="workspace-crumb" size={13} aria-hidden="true" /><b>{page}</b></div>
-      <div className="topbar-actions"><button type="button" className="search-trigger" aria-label="Search workspace" onClick={() => setSearch(true)}><SearchIcon size={17} /><span>Quick search</span><kbd>Ctrl K</kbd></button><AppearanceButton /><Link to="/help" className="icon-button" aria-label="Help center"><CircleHelpIcon size={19} /></Link>
+      <div className="topbar-actions">{!practice && <button type="button" className="search-trigger" aria-label="Search workspace" onClick={() => setSearch(true)}><SearchIcon size={17} /><span>Quick search</span><kbd>Ctrl K</kbd></button>}<AppearanceButton />{practice ? <Link to="/trade#practice-guide" className="icon-button" aria-label="How practice works"><CircleHelpIcon size={19} /></Link> : <Link to="/help" className="icon-button" aria-label="Help center"><CircleHelpIcon size={19} /></Link>}
         <span className="topbar-time mx-3 text-xs tabular-nums text-muted">{clock} IST</span>
         <details className="account-menu" ref={account}><summary aria-label="Account menu"><span className="user-avatar">{profile.displayName.charAt(0).toUpperCase()}</span><ChevronDownIcon size={13} className="text-muted" /></summary><div className="account-dropdown"><div className="border-b border-line px-3 py-3"><p className="max-w-48 truncate text-sm font-semibold">{profile.displayName}</p><p className="mt-1 text-xs text-muted">Workspace owner &middot; Early access</p></div><Link to="/settings?tab=general"><SettingsIcon size={16} /> Account settings</Link><Link to="/billing"><CreditCardIcon size={16} /> Plan & billing</Link><button type="button" onClick={signOut}><LogOutIcon size={16} /> Sign out</button></div></details>
       </div>
-    </div><div className="desk-strip"><ModeBadge desk={data} />{data && <><span>Paper equity <strong>{formatRupees(data.paper.equity)}</strong></span><span className="today-equity">Today <b className={data.paper.today > 0 ? 'text-up' : data.paper.today < 0 ? 'text-down' : ''}>{formatRupees(data.paper.today, true)}</b></span><span className="exchange-status">NSE {data.markets.NSE ? 'open' : 'closed'} &middot; MCX {data.markets.MCX ? 'open' : 'closed'}</span>{review?.enabled !== false && <AiChip desk={data} />}</>}
+    </div>{!practice && <div className="desk-strip"><ModeBadge desk={data} />{data && <><span>Paper equity <strong>{formatRupees(data.paper.equity)}</strong></span><span className="today-equity">Today <b className={data.paper.today > 0 ? 'text-up' : data.paper.today < 0 ? 'text-down' : ''}>{formatRupees(data.paper.today, true)}</b></span><span className="exchange-status">NSE {data.markets.NSE ? 'open' : 'closed'} &middot; MCX {data.markets.MCX ? 'open' : 'closed'}</span>{review?.enabled !== false && <AiChip desk={data} />}</>}
       {review && <AiControls view={review} onOpen={() => setReviews(true)} onChanged={() => setReviewVersion(v => v + 1)} />}
       <button type="button" className="kill-button" disabled={!data || killBusy} aria-pressed={data?.paper.kill || false} onClick={kill}><OctagonXIcon size={13} />{killBusy ? 'Updating...' : data?.paper.kill ? 'Kill switch on - turn off' : 'Kill switch'}</button>
-    </div></header><CommandPalette open={search} onClose={() => setSearch(false)} />
+    </div>}{practice && data?.broker.connected && data.broker.mode === 'live' && <div className="desk-strip"><span className="text-down">A real broker account is also connected.</span><Link className="text-button" to="/trade?tab=broker">Review broker account</Link></div>}</header><CommandPalette open={search} onClose={() => setSearch(false)} />
     {review && <AiReviewDrawer open={reviews} onClose={() => setReviews(false)} view={review} onChanged={() => setReviewVersion(v => v + 1)} />}
   </>;
 }

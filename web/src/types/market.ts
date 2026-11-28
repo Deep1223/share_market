@@ -34,9 +34,8 @@ export interface Factor {
 }
 
 /**
- * call: a model probability that clears the validated margin. wait: the model answered but has no validated
- * edge (or is uncalibrated, or it is the rollover window): no direction is claimed. none: no model call at all
- * (no answer, data behind, candle still forming): only uncalibrated indicator readings exist.
+ * call: a trade-qualified model forecast. wait: an UP/DOWN model lean that did not clear the frozen trade gate.
+ * none: no model forecast is available, so only the separate indicator readings remain.
  */
 export type CallState = 'call' | 'wait' | 'none';
 
@@ -44,7 +43,11 @@ export interface Prediction {
   source?: 'autopilot';
   candidateId?: string;
   state: CallState;
-  /** Why the state is wait or none. */
+  /** True for a model UP/DOWN lean; false for local indicator readings or unavailable data. */
+  forecastAvailable: boolean;
+  /** True only when the model forecast clears the frozen validation and cost rules. */
+  tradeEligible: boolean;
+  /** Why the forecast is lean-only or unavailable. */
   reason?: string;
   /** The model's probability of UP in %, when it answered (calibrated when `calibrated`). */
   upPct?: number;

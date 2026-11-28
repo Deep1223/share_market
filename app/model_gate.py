@@ -98,8 +98,11 @@ def report():
             for row in rows:
                 manifest=json.loads(row['manifest'])
                 matched=comparison(forward_rows(conn,row['id']),reference) if ref and row['id']!=ref['id'] else None
-                candidates.append({'id':row['id'],'family':manifest.get('kind','research'),'status':row['status'],
-                                   'cost_head':bool(manifest.get('cost_target')),'comparison':matched})
+                candidates.append({"id": row["id"], "family": manifest.get("kind", "research"), "status": row["status"],
+                                   "cost_head": bool(manifest.get("cost_target")),
+                                   "cost_model_kind": (manifest.get("cost_target") or {}).get("kind", "legacy_dual"
+                                                       if manifest.get("cost_target") else None),
+                                   "comparison": matched})
             output['horizons'].append({'interval':interval,'reference_id':ref['id'] if ref else None,'candidates':candidates})
     return output
 
@@ -125,8 +128,17 @@ def comparison(challenger, reference):
     if any(k not in challenger or k not in reference for k in required):
         return {'passed':False,'matched':0,'reason':'Waiting for shared observed bid/ask evidence'}
     joined=challenger.merge(reference,on=keys,suffixes=('_new','_old'),validate='one_to_one')
+    # Coverage is judged inside the window both models were running. A reference that started earlier does not
+    # count against a new challenger, but bars either side silently skipped inside that window do.
+    shared_coverage = 0.
+    if len(challenger) and len(reference):
+        start = max(challenger.source_ts.min(), reference.source_ts.min())
+        end = min(challenger.source_ts.max(), reference.source_ts.max())
+        inside = lambda frame: frame.loc[frame.source_ts.between(start, end), keys]
+        opportunities = len(pd.concat([inside(challenger), inside(reference)]).drop_duplicates())
+        shared_coverage = len(joined) / opportunities if opportunities else 0.
     if joined.empty:
-        return {'passed':False,'matched':0,'reason':'No matched verified outcomes'}
+        return {'passed':False,'matched':0,'shared_coverage':shared_coverage,'reason':'No matched verified outcomes'}
     good=(joined.context_at_new==joined.context_at_old)&np.isclose(joined.outcome_new,joined.outcome_old,atol=1e-12,rtol=0)
     good &= joined.execution_verified_new & joined.execution_verified_old
     good &= (joined.execution_entry_ts_new==joined.execution_entry_ts_old) & (joined.execution_exit_ts_new==joined.execution_exit_ts_old)
@@ -142,9 +154,30 @@ def comparison(challenger, reference):
     pnl=joined.net_bps_new.fillna(0)-joined.net_bps_old.fillna(0)
     paired_net=ci(pnl)
     checks={'matched_sample':len(joined)>=300 and days.nunique()>=30,
+            'shared_coverage':shared_coverage>=.9,
             **{name+'_brier':v is not None and v[0]>0 for name,v in gains.items()},
             'paired_net':paired_net is not None and paired_net[0]>=0}
+    joint_gain = None
+    joint_columns = [f'{name}_{side}' for name in ('prob_down_after_cost','prob_neutral_after_cost','prob_up_after_cost')
+                     for side in ('new','old')]
+    if all(name in joined for name in joint_columns) and \
+            joined.get('cost_model_kind_new', pd.Series(index=joined.index, dtype=object)).eq('joint_multiclass_v1').all() and \
+            joined.get('cost_model_kind_old', pd.Series(index=joined.index, dtype=object)).eq('joint_multiclass_v1').all():
+        same_cost = np.isclose(joined.cost_bps_new, joined.cost_bps_old, atol=0, rtol=0)
+        if same_cost.all():
+            move = joined.outcome_new.to_numpy(float) * 10000
+            cost = joined.cost_bps_new.to_numpy(float)
+            klass = np.where(move < -cost, 0, np.where(move > cost, 2, 1))
+            truth = np.eye(3)[klass]
+            new_class = joined[[f'{name}_new' for name in ('prob_down_after_cost','prob_neutral_after_cost','prob_up_after_cost')]].to_numpy(float)
+            old_class = joined[[f'{name}_old' for name in ('prob_down_after_cost','prob_neutral_after_cost','prob_up_after_cost')]].to_numpy(float)
+            daily_gain = pd.Series(np.sum((old_class-truth)**2,axis=1)-np.sum((new_class-truth)**2,axis=1),index=joined.index)
+            joint_gain = ci(daily_gain)
+            checks['joint_brier'] = joint_gain is not None and joint_gain[0] > 0
+        else:
+            checks['joint_brier'] = False
     return {'passed':all(checks.values()),'matched':len(joined),'days':int(days.nunique()),'checks':checks,
-            'brier_gain_ci':gains,'net_difference_ci_bps':paired_net,
+            'shared_coverage':shared_coverage,'brier_gain_ci':gains,'joint_brier_gain_ci':joint_gain,
+            'net_difference_ci_bps':paired_net,
             'reason':'Matched forward gate passed' if all(checks.values()) else 'More or better matched forward evidence needed',
             'policy':POLICY,'scope':'Virtual bid/ask estimates with frozen slippage/commission assumptions; no execution guarantee'}
