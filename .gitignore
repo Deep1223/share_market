@@ -27,3 +27,7 @@ backups/auto-trader/
 # MCX depth snapshots and their test reports (app/tick_store.py): kept in the project, never committed
 data/ticks/
 .venv-kotak/
+
+# Scratch output (QA screenshots, temp runs) and SDK/runtime logs: local only, never committed
+/.tmp/
+/logs/

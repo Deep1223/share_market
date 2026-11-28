@@ -34,4 +34,4 @@ level me work kare"
   no file over 1 MB. Per-task commits with an `Agent:` trailer start from here.
 
 ## Not done / open
-- `.tmp/` and `logs/` are untracked but not in `.gitignore`; a `git add -A` would pick them up.
+- none (`.tmp/` and `logs/` ignored since docs/HANDOFF-gitignore-tmp-logs.md)
