@@ -3,9 +3,9 @@
 Agent: Claude Code (Opus 5.5)
 Status: DONE 21:20 IST, files released
 Started: 2026-11-28 21:10 IST
-Updated: 2026-11-28 21:20 IST
+Updated: 2026-11-28 21:18 IST
 Files: AGENTS.md, CLAUDE.md, GEMINI.md, .kiro/steering/agents.md, tools/agents.py, tests/test_agents_tool.py, docs/HANDOFF-agent-coordination.md
-Next: user decides on a baseline commit of the 190+ uncommitted changes, so per-task commits start clean
+Next: none
 
 User request: "multiple tab, multiple ai se code karva raha hu ... token khatam ho jaye to ... pata nahi chal raha he ki
 konsa ai and tab kya code kar raha tha ... aab se me koi bhi ai me kam karu sab me same direction me ai me sab same
@@ -29,6 +29,9 @@ level me work kare"
   18:52-20:07 IST with no handoff note; only `docs/AUTO-TRADER-STATUS.md` and the CLAUDE-auto-trader docs name them.
 - `docs/HANDOFF-ai-analyst-ui.md` and `docs/HANDOFF-operations.md` have no `Status:` line (shown as unknown, not live).
 
+- 21:17 user said "haa baseline commit kar do": commit `b31e7e3` holds every agent's uncommitted work (169 files),
+  excluding `.tmp/` (345 MB QA scratch) and `logs/` (Kotak SDK log). Staged content was scanned: no credentials,
+  no file over 1 MB. Per-task commits with an `Agent:` trailer start from here.
+
 ## Not done / open
-- No commit made (the user has not asked). Until a baseline commit exists, a per-task commit of a shared file such as
-  `app/server.py` also carries other agents' uncommitted edits.
+- `.tmp/` and `logs/` are untracked but not in `.gitignore`; a `git add -A` would pick them up.
