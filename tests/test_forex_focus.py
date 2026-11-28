@@ -155,6 +155,10 @@ class FocusPolicyTests(unittest.TestCase):
             threads = stack.enter_context(patch("threading.Thread"))
             stopped = stack.enter_context(patch.object(server.autopilot, "stop"))
             archive_stop = stack.enter_context(patch.object(server.prediction_archive, "_stop"))
+            # The automatic paper trader (2026-11-28) starts its own position monitor from the lifespan.
+            auto_trader = importlib.import_module("app.auto_trader")
+            auto_start = stack.enter_context(patch.object(auto_trader, "start_worker"))
+            auto_stop = stack.enter_context(patch.object(auto_trader, "_stop"))
             starts = {name: stack.enter_context(patch.object(getattr(server, name), "start"))
                       for name in ("chart_model", "scorekeeper", "pair_model", "final_prediction", "ai_review",
                                    "ai_auto", "paper", "cloud", "monitor", "live", "autopilot", "prediction_archive")}
@@ -164,6 +168,8 @@ class FocusPolicyTests(unittest.TestCase):
             threads.assert_not_called()
             stopped.assert_called_once()
             archive_stop.set.assert_called_once()
+            auto_start.assert_called_once()
+            auto_stop.set.assert_called_once()
         self.assertTrue({"knowledge", "narad", "keeper", "backtest_auto", "ai_analyst"}.isdisjoint(monitor.THREADS))
 
     def test_api_rejects_disabled_symbols_before_database_access(self):
